@@ -84,7 +84,7 @@ pre-approve shell tools or weaken host permissions.
    input file. Record approved context as text with `--business-context` if useful.
    Do not invent trusted expected results. Model metadata must come from APIs.
    Domain and target agent are optional, not required. Confirm customer approval
-   for metadata collection, persistence of selected descriptions, measure/column/item
+   for metadata collection, persistence of workspace names, selected descriptions, measure/column/item
    DAX, measure display folders, dynamic format expressions, and instructions
    in the review packet, and the
    signed-in identity. Never infer

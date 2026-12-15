@@ -82,7 +82,8 @@ is deployed. No models are changed and no business-data queries are executed.
 ### Reading the assessment
 
 Use the Workspace dropdown to narrow the model dropdown, then select one model.
-Workspace IDs are shown when names are unavailable; models without an ID appear
+Workspace names and IDs are shown when available; IDs are shown with a warning
+when names cannot be retrieved. Models without an ID appear
 under Unknown workspace. The report includes:
 
 An optional, separately approved report-metadata collection can search named

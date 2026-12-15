@@ -85,7 +85,7 @@ it does not register applications, grant consent or sign in automatically.
 
 | Operation | Required access | What the skill does |
 |---|---|---|
-| List workspace semantic models | Viewer workspace role; delegated `Workspace.Read.All` or `Workspace.ReadWrite.All` | Lists only approved, named workspaces. |
+| Read workspace names and list semantic models | Viewer workspace role; delegated `Workspace.Read.All` or `Workspace.ReadWrite.All` | Reads only explicitly approved workspaces. |
 | Retrieve a definition | **Read and write** permission on the semantic model; delegated `SemanticModel.ReadWrite.All` or `Item.ReadWrite.All` | Reads metadata only. Build alone is insufficient for this API, even though the assessment never modifies models. |
 | Use the signed-in identity | API/tenant policy must permit the identity and required Fabric/Power BI resource tokens | Uses the Azure CLI session; arbitrary credential providers and managed-identity deployment are not configured here. |
 | Read encrypted labeled models | Definition retrieval may require rights to remove the label | Records failures; never removes labels. |
@@ -99,7 +99,8 @@ models and the intended AI experience still need their own licensing, capacity
 and runtime configuration.
 
 See Microsoft's [Get Semantic Model Definition](https://learn.microsoft.com/en-us/rest/api/fabric/semanticmodel/items/get-semantic-model-definition)
-and [List Semantic Models](https://learn.microsoft.com/en-us/rest/api/fabric/semanticmodel/items/list-semantic-models)
+and [List Semantic Models](https://learn.microsoft.com/en-us/rest/api/fabric/semanticmodel/items/list-semantic-models),
+and [Get Workspace](https://learn.microsoft.com/en-us/rest/api/fabric/core/workspaces/get-workspace)
 for official API requirements.
 
 ## Run an assessment
@@ -130,8 +131,9 @@ mocked tests do not establish compatibility with your tenant.
 Open the generated `index.html` directly in a browser. It needs no server or
 external resources. The Workspace selector defaults to all workspaces and narrows
 the model selector, which controls the findings, review and map. Normal scans
-show workspace IDs because they do not collect names; models without an ID are
-grouped under Unknown workspace.
+read names for the approved workspaces and show names with their IDs. If a name
+cannot be read, the ID and a warning are shown; model collection can still
+complete. Models without an ID are grouped under Unknown workspace.
 
 Report context uses opt-in report metadata. Repeat `--report-workspace "<workspace-id>"` to search
 specific approved report workspaces. The accelerator lists reports through the

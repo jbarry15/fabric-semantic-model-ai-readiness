@@ -16,7 +16,7 @@ import { attachReview } from '../scripts/lib/review.mjs';
 import { main as reviewMain } from '../scripts/review.mjs';
 import { escapeHtml, render, writeOutputs } from '../scripts/lib/report.mjs';
 import { renderModelMap } from '../scripts/lib/model-map.mjs';
-import { ApiClient, CollectionError, azureTokenProvider, collectWorkspaces, discover, retryDelay, uuid } from '../scripts/lib/collect.mjs';
+import { ApiClient, CollectionError, azureTokenProvider, collectWorkspaces, collectWorkspaceNames, discover, retryDelay, uuid } from '../scripts/lib/collect.mjs';
 import { collectReportMetadata, extractReportMetadata } from '../scripts/lib/report-metadata.mjs';
 import { robustScenarios } from './fixtures/robust-models.mjs';
 import { syntheticReview } from './fixtures/robust-review.mjs';
@@ -992,6 +992,7 @@ test('workspace selector groups models by identity and narrows the model choices
   const html = render(report);
   assert.match(html, /for="workspace">Workspace<select id="workspace"><option value="">All workspaces<\/option>/);
   assert.ok(html.includes(`&lt;Workspace &amp; one&gt; (${W})`));
+  assert.ok(html.includes(`Same model &mdash; &lt;Workspace &amp; one&gt; (${W})`));
   assert.ok(html.includes(`<option value="1">${O}</option>`));
   assert.ok(html.includes('<option value="2">Unknown workspace</option>'));
   const optionMarkup = html.match(/<select id="model">([\s\S]*?)<\/select>/)[1];
@@ -1028,6 +1029,27 @@ test('workspace selector groups models by identity and narrows the model choices
   assert.match(empty, /id="model" disabled/);
   const single = render({ ...report, models: [models[0]] });
   assert.match(single, /data-workspace="0"/);
+});
+
+test('workspace names are collected only for scoped workspaces and failures remain explicit', async () => {
+  const calls = [];
+  const client = api(async url => {
+    calls.push(url);
+    if (url.endsWith(W)) return response({ id: W, displayName: '  Finance & Sales  ' });
+    return response({}, 403);
+  });
+  const workspaces = await collectWorkspaceNames(client, [W, W, O]);
+  assert.deepEqual(workspaces[0], { id: W, name: 'Finance & Sales' });
+  assert.match(workspaces[1].nameError, /HTTP 403/);
+  assert.deepEqual(calls, [
+    `https://api.fabric.microsoft.com/v1/workspaces/${W}`,
+    `https://api.fabric.microsoft.com/v1/workspaces/${O}`,
+  ]);
+  for (const data of [{ id: O, displayName: 'Wrong workspace' }, { id: W, displayName: '  ' }]) {
+    const [workspace] = await collectWorkspaceNames(api(async () => response(data)), [W]);
+    assert.match(workspace.nameError, /missing name or mismatched workspace ID/);
+    assert.equal(workspace.name, undefined);
+  }
 });
 
 test('report guide explains sections and statuses with accessible offline tabs', () => {
@@ -1151,6 +1173,7 @@ test('scan opts into approved non-admin report workspace collection', async t =>
   const calls = [];
   const client = api(async (url, options) => {
     calls.push(url);
+    if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Sales workspace' });
     if (url.includes('/semanticModels?') || url.endsWith('/semanticModels'))
       return response({ value: [{ id: M, displayName: 'Sales' }] });
     if (url.includes('/semanticModels/')) return response(definition(parts()));
@@ -1294,17 +1317,22 @@ test('output files never overwrite a previous customer run', async t => {
 test('scan command runs through mocked REST collection to standalone HTML and JSON', async t => {
   const dir = await temp(t), output = path.join(dir, 'report');
   const payload = definition(await fixtureParts());
-  const client = api(async url => url.includes('getDefinition')
-    ? response(payload) : response({ value: [{ id: M, displayName: 'Contoso' }] }));
+  const client = api(async url => url.endsWith(`/v1/workspaces/${W}`)
+    ? response({ id: W, displayName: 'Finance & Sales' }) : url.includes('getDefinition')
+      ? response(payload) : response({ value: [{ id: M, displayName: 'Contoso' }] }));
   const args = ['scan', '--tenant', W, '--workspace', W, '--out', output, '--domain', 'Synthetic sales'];
   assert.equal(await main(args, { client }), 0);
-  assert.ok((await readFile(path.join(output, 'index.html'), 'utf8')).startsWith('<!doctype html>'));
+  const html = await readFile(path.join(output, 'index.html'), 'utf8');
+  assert.ok(html.startsWith('<!doctype html>'));
+  assert.ok(html.includes(`Finance &amp; Sales (${W})`));
+  assert.ok(html.includes(`Contoso &mdash; Finance &amp; Sales (${W})`));
   const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
   assert.equal(report.schemaVersion, '4.0');
   assert.equal(report.engineVersion, '0.6.0');
   assert.equal(report.reviewContractVersion, REVIEW_CONTRACT_VERSION);
   assert.equal(report.mode, 'scan');
   assert.deepEqual(report.scope.workspaceIds, [W]);
+  assert.deepEqual(report.workspaces, [{ id: W, name: 'Finance & Sales' }]);
   assert.equal(report.inventory.length, 1);
   assert.equal(report.context.domain, 'Synthetic sales');
   assert.deepEqual(report.context.questions, []);
@@ -1317,6 +1345,21 @@ test('scan command runs through mocked REST collection to standalone HTML and JS
   await assert.rejects(() => main(args, { client }), /already exists/);
 });
 
+test('scan keeps a successful model and visibly reports a workspace name lookup failure', async t => {
+  const output = path.join(await temp(t), 'report');
+  const client = api(async url => url.endsWith(`/v1/workspaces/${W}`) ? response({}, 403)
+    : url.includes('getDefinition') ? response(definition(parts()))
+      : response({ value: [{ id: M, displayName: 'Sales' }] }));
+  assert.equal(await main(['scan', '--tenant', W, '--workspace', W, '--out', output], { client }), 0);
+  const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
+  assert.equal(report.models[0].captureStatus, 'SUCCESS');
+  assert.match(report.workspaces[0].nameError, /HTTP 403/);
+  const html = await readFile(path.join(output, 'index.html'), 'utf8');
+  assert.ok(html.includes(`<option value="0">${W}</option>`));
+  assert.ok(html.includes(`Workspace name unavailable for ${W}; showing the workspace ID instead.`));
+  assert.match(html, /HTTP 403 during metadata collection/);
+});
+
 test('scan retains partial and failed captures with a nonzero exit', async t => {
   const dir = await temp(t);
   for (const [label, payload, expected] of [
@@ -1324,8 +1367,9 @@ test('scan retains partial and failed captures with a nonzero exit', async t => 
     ['failed', definition({ 'definition/model.tmdl': 'model Model' }), 'FAILED'],
   ]) {
     const output = path.join(dir, label);
-    const client = api(async url => url.includes('getDefinition')
-      ? response(payload) : response({ value: [{ id: M, displayName: 'Sales' }] }));
+    const client = api(async url => url.endsWith(`/v1/workspaces/${W}`)
+      ? response({ id: W, displayName: 'Sales workspace' }) : url.includes('getDefinition')
+        ? response(payload) : response({ value: [{ id: M, displayName: 'Sales' }] }));
     assert.equal(await main(['scan', '--tenant', W, '--workspace', W, '--out', output], { client }), 2);
     const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
     assert.equal(report.models[0].captureStatus, expected);
@@ -1940,6 +1984,7 @@ test('scan governance enrichment uses live admin APIs only within approved works
   const dir = await temp(t), output = path.join(dir, 'report'), calls = [];
   const client = api(async (url, options) => {
     calls.push(url);
+    if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Sales workspace' });
     if (url.endsWith('getInfo')) {
       assert.deepEqual(JSON.parse(options.body), { workspaces: [W] });
       return response({ id: O }, 202);
@@ -1964,6 +2009,7 @@ test('scan governance enrichment uses live admin APIs only within approved works
 test('failed governance collection remains an explicit partial result while model collection continues', async t => {
   const dir = await temp(t), output = path.join(dir, 'report');
   const client = api(async url => {
+    if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Sales workspace' });
     if (url.endsWith('getInfo')) return response({}, 403);
     if (url.includes('getDefinition')) return response(definition(parts()));
     return response({ value: [{ id: M, displayName: 'Sales' }] });
