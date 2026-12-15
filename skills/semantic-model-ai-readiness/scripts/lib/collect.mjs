@@ -219,6 +219,25 @@ export async function collectWorkspaces(client, workspaceIds, modelIds = [], gov
   return { models, errors, inventory };
 }
 
+export async function collectWorkspaceNames(client, workspaceIds) {
+  const workspaces = [];
+  for (const workspaceId of [...new Set(workspaceIds)]) {
+    uuid(workspaceId, 'Workspace');
+    try {
+      const { data } = await client.request('GET', `${FABRIC}/v1/workspaces/${workspaceId}`);
+      if (typeof data?.id !== 'string' || data.id.toLowerCase() !== workspaceId.toLowerCase()
+        || typeof data.displayName !== 'string' || !data.displayName.trim()) {
+        throw new CollectionError('Workspace lookup returned a missing name or mismatched workspace ID.');
+      }
+      workspaces.push({ id: workspaceId, name: data.displayName.trim() });
+    } catch (error) {
+      if (!(error instanceof CollectionError)) throw error;
+      workspaces.push({ id: workspaceId, nameError: error.message });
+    }
+  }
+  return workspaces;
+}
+
 export async function discover(client, workspaceIds, allWorkspaces = false) {
   if (allWorkspaces === Boolean(workspaceIds.length)) throw new CollectionError('Choose workspace IDs OR explicit all-workspaces discovery.');
   let ids = [...new Set(workspaceIds)];

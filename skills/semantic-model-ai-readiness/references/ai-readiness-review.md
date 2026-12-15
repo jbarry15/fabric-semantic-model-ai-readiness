@@ -500,6 +500,7 @@ there is no force/overwrite option. `index.html` is the reader-facing report,
 | `context.consumption`, `context.businessContext` | User-provided experience, vocabulary, metrics and questions; not API-discovered facts. |
 | `context.questions[]` | Empty for new API assessments. Historical/synthetic structured question context remains readable, not a supported collection input. |
 | `scope.workspaceIds`, `scope.modelIds` | Explicit requested workspace/model scope. |
+| `workspaces[]` | Each requested workspace ID and its name, or a safe `nameError` when the name lookup failed. Name lookup failures do not change model capture status. |
 | `inventory[]` | Discovered IDs, names, workspace IDs and selection flags. |
 | `errors[]` | Unassessed collection scope and safe error detail, including optional governance failures. |
 | `models[]` | Per-model capture, findings and evidence below. |
