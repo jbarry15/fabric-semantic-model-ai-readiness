@@ -1,0 +1,35 @@
+{
+  "name": "Contoso Sales (synthetic)",
+  "compatibilityLevel": 1604,
+  "model": {
+    "culture": "en-US",
+    "tables": [
+      {
+        "name": "Sales",
+        "description": "One row per sales transaction. Amount is recorded in the transaction currency.",
+        "columns": [
+          {"name": "CustomerKey", "dataType": "int64", "summarizeBy": "sum", "sourceColumn": "CustomerKey"},
+          {"name": "Amount", "dataType": "decimal", "description": "Transaction amount before returns.", "sourceColumn": "Amount"}
+        ],
+        "measures": [
+          {"name": "Net Sales", "expression": "SUM(Sales[Amount])", "formatString": "#,##0.00"},
+          {"name": "Helper", "isHidden": true, "expression": "1"}
+        ],
+        "partitions": [{"name": "Sales", "mode": "import", "source": {"type": "m", "expression": "#table({\"CustomerKey\", \"Amount\"}, {})"}}]
+      },
+      {
+        "name": "Customer",
+        "description": "One row per customer.",
+        "columns": [
+          {"name": "CustomerKey", "dataType": "int64", "isHidden": true, "summarizeBy": "none"},
+          {"name": "Customer Name", "description": "The customer's preferred business name.", "dataType": "string", "isDefaultLabel": true}
+        ],
+        "partitions": [{"name": "Customer", "mode": "import", "source": {"type": "m", "expression": "#table({\"CustomerKey\", \"Customer Name\"}, {})"}}]
+      }
+    ],
+    "relationships": [
+      {"name": "Sales Customer", "fromTable": "Sales", "fromColumn": "CustomerKey", "toTable": "Customer", "toColumn": "CustomerKey", "crossFilteringBehavior": "bothDirections"}
+    ],
+    "roles": []
+  }
+}

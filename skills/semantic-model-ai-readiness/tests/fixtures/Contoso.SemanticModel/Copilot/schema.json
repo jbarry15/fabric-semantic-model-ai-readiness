@@ -1,0 +1,7 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/semanticModel/copilot/schema/1.0.0/schema.json",
+  "tables": [
+    {"name": "Sales", "visibility": "Visible", "measures": [{"name": "Net Sales", "visibility": "Visible"}, {"name": "Helper", "visibility": "Visible"}]},
+    {"name": "Customer", "visibility": "Visible", "columns": [{"name": "Customer Name", "visibility": "Visible"}]}
+  ]
+}

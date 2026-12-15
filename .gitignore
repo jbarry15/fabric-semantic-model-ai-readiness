@@ -1,0 +1,14 @@
+# Customer inputs and outputs must remain outside source control.
+node_modules/
+readiness-output/
+approved-export/
+customer-data/
+assessment.json
+discovery.json
+*.zip
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
