@@ -132,7 +132,9 @@ The **How to read this report** tab explains sections and statuses.
 actual model in Fabric. When Fabric returns a complete saved `diagramLayout.json`,
 the map uses its table positions, scaled to fit the report cards. Otherwise it
 arranges tables automatically, grouping separate relationship networks and
-using cardinality as a layout hint. Lines and cards are drawn by this report,
+using cardinality as a layout hint. The automatic layout attempts to separate
+snowflake levels, and unlinked tables share a row at the bottom. Saved layouts
+retain their original relative positions instead. Lines and cards are drawn by this report,
 not copied from Fabric, so the appearance can differ. Placement does not prove
 fact or dimension roles, and complex diagrams may still have crossing lines.
 Tables and links support

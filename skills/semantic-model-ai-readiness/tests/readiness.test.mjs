@@ -1522,7 +1522,7 @@ test('model maps keep shared stars together when a separate star is also present
   assert.ok(y('Shared date') < y('Sales') && y('Sales') < y('Inventory date') && y('Inventory date') < y('Inventory'));
 });
 
-test('model maps preserve three hubs and route same-column relationships outside cards', () => {
+test('model maps preserve three hubs and connect snowflaked tables', () => {
   const tables = ['A', 'B', 'C', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'Shared'];
   const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
   const pairs = [['A', 'A1'], ['A', 'A2'], ['A', 'Shared'], ['B', 'B1'], ['B', 'B2'], ['B', 'Shared'],
@@ -1542,7 +1542,61 @@ test('model maps preserve three hubs and route same-column relationships outside
     ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`, metadata: { fromTable: from, toTable: to },
   }));
   const chainHtml = renderModelMap({ reviewEvidence: chain, findings: [] }, 0);
-  assert.match(chainHtml, /aria-label="Relationship: X-Y"[\s\S]*?<path d="M305 [\d.]+ C330 [\d.]+ 330 [\d.]+ 305 [\d.]+"/);
+  assert.match(chainHtml, /aria-label="Relationship: X-Y"[\s\S]*?<path d="M[\d.]+ [\d.]+ C/);
+  assert.equal((chainHtml.match(/class="map-edge"/g) ?? []).length, 3);
+});
+
+test('automatic model layout separates snowflake levels and keeps disconnected tables on one bottom row', () => {
+  const names = ['Fact', ...Array.from({ length: 16 }, (_, i) => `Dimension ${i}`),
+    'Category', 'Subcategory', ...Array.from({ length: 6 }, (_, i) => `Disconnected ${i}`)];
+  const reviewEvidence = names.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [
+    ...Array.from({ length: 16 }, (_, i) => ['Fact', `Dimension ${i}`]),
+    ['Dimension 0', 'Category'], ['Dimension 0', 'Subcategory'],
+  ];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to, fromCardinality: 'many', toCardinality: 'one' },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const cards = [...html.matchAll(/<g class="map-table[^"]*" transform="translate\(([\d.]+) ([\d.]+)\)"[^>]*aria-label="Table: ([^"]+)"[\s\S]*?<rect class="map-card" width="260" height="(\d+)"/g)]
+    .map(([, x, y, name, height]) => ({ x: Number(x), y: Number(y), name, height: Number(height) }));
+  const card = name => cards.find(item => item.name === name);
+  assert.equal(cards.length, names.length);
+  assert.equal(Math.abs(card('Dimension 0').x - card('Fact').x), 310);
+  for (const name of ['Category', 'Subcategory']) {
+    assert.equal(Math.abs(card(name).x - card('Fact').x), 620);
+    assert.equal(Math.abs(card(name).x - card('Dimension 0').x), 310);
+  }
+  const disconnected = cards.filter(item => item.name.startsWith('Disconnected'));
+  assert.equal(new Set(disconnected.map(item => item.y)).size, 1);
+  assert.equal(new Set(disconnected.map(item => item.x)).size, 6);
+  assert.ok(disconnected[0].y > Math.max(...cards.filter(item => !item.name.startsWith('Disconnected')).map(item => item.y + item.height)));
+  for (const [index, a] of cards.entries()) for (const b of cards.slice(index + 1)) {
+    assert.ok(a.x + 260 <= b.x || b.x + 260 <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+      `${a.name} overlaps ${b.name}`);
+  }
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
+  assert.ok(Number(html.match(/viewBox="0 0 ([\d.]+) /)[1]) < 2500);
+});
+
+test('automatic snowflake layout retains multiple hubs and all relationship links', () => {
+  const names = ['Sales', 'Orders', 'Shared', 'Sales dimension', 'Orders dimension', 'Category', 'Region'];
+  const reviewEvidence = names.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [
+    ['Sales', 'Shared'], ['Sales', 'Sales dimension'], ['Orders', 'Shared'],
+    ['Orders', 'Orders dimension'], ['Sales dimension', 'Category'], ['Orders dimension', 'Region'],
+  ];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to, fromCardinality: 'many', toCardinality: 'one' },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const y = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\([\\d.]+ ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.equal(y('Sales'), y('Orders'));
+  assert.ok(y('Category') < y('Sales dimension') && y('Sales dimension') < y('Sales'));
+  assert.ok(y('Region') < y('Orders dimension') && y('Orders dimension') < y('Orders'));
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
 });
 
 test('model maps link directly named checks and cited recommendations without marking unrelated objects', () => {

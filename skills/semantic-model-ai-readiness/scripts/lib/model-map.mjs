@@ -92,8 +92,12 @@ export function renderModelMap(model, index) {
     if (toCardinality) cardinalityKnown.add(toTable);
   }
   const degree = node => degrees.get(node.name);
-  const candidates = connected.filter(node => manyNeighbors.get(node.name).size >= 2
+  const potentialHubs = connected.filter(node => manyNeighbors.get(node.name).size >= 2
     || (!cardinalityKnown.has(node.name) && neighbors.get(node.name).size >= 3));
+  const candidates = potentialHubs.filter(node => !potentialHubs.some(parent =>
+    parent !== node && manyNeighbors.get(parent.name).has(node.name)
+    && !manyNeighbors.get(node.name).has(parent.name)
+    && ![...neighbors.get(parent.name)].some(name => neighbors.get(node.name).has(name))));
   const connectedByName = new Map(connected.map(node => [node.name, node]));
   const visited = new Set(), groups = [];
   for (const node of connected) {
@@ -118,7 +122,17 @@ export function renderModelMap(model, index) {
       available.sort((a, b) => affinity(b) - affinity(a) || neighbors.get(b.name).size - neighbors.get(a.name).size);
       ordered.push(available.shift());
     }
-    groups.push({ hubs: ordered, members: component });
+    const distance = new Map(ordered.map(hub => [hub.name, 0]));
+    const frontier = ordered.map(hub => hub.name);
+    for (let i = 0; i < frontier.length; i++) {
+      for (const neighbor of neighbors.get(frontier[i])) {
+        if (!distance.has(neighbor)) {
+          distance.set(neighbor, distance.get(frontier[i]) + 1);
+          frontier.push(neighbor);
+        }
+      }
+    }
+    groups.push({ hubs: ordered, members: component, distance });
   }
   const hubs = groups.flatMap(group => group.hubs);
   const columns = nodes.length === 1 ? 1 : 3;
@@ -155,6 +169,93 @@ export function renderModelMap(model, index) {
       node.y = 70 + (position.y - minY) * scale;
     });
     endConnected = Math.max(...nodes.map(node => node.y + node.h)) + 55;
+  } else if (groups.length === 1 && groups[0].hubs.length === 1
+    && [...groups[0].distance.values()].some(distance => distance > 1)) {
+    const group = groups[0];
+    const hub = group.hubs[0];
+    const children = new Map(group.members.map(node => [node.name, []]));
+    for (const node of group.members) {
+      const distance = group.distance.get(node.name);
+      if (!distance) continue;
+      const parent = group.members.find(item => group.distance.get(item.name) === distance - 1
+        && neighbors.get(item.name).has(node.name));
+      children.get(parent.name).push(node);
+    }
+    const subtreeHeights = new Map();
+    const subtreeHeight = node => {
+      if (!subtreeHeights.has(node.name)) {
+        subtreeHeights.set(node.name, Math.max(node.h,
+          children.get(node.name).reduce((sum, child) => sum + subtreeHeight(child) + 25, -25)));
+      }
+      return subtreeHeights.get(node.name);
+    };
+    const sides = [[], []], heights = [0, 0];
+    for (const child of children.get(hub.name)) {
+      const side = heights[0] <= heights[1] ? 0 : 1;
+      sides[side].push(child);
+      heights[side] += subtreeHeight(child) + 25;
+    }
+    const maxDistance = Math.max(...group.distance.values());
+    hub.x = 45 + maxDistance * 310;
+    const placeBranch = (node, side, y) => {
+      const height = subtreeHeight(node);
+      node.x = hub.x + (side ? 1 : -1) * group.distance.get(node.name) * 310;
+      node.y = y + (height - node.h) / 2;
+      let childY = y;
+      for (const child of children.get(node.name)) {
+        placeBranch(child, side, childY);
+        childY += subtreeHeight(child) + 25;
+      }
+    };
+    sides.forEach((items, side) => {
+      let y = endConnected;
+      for (const node of items) {
+        placeBranch(node, side, y);
+        y += subtreeHeight(node) + 25;
+      }
+    });
+    const height = Math.max(hub.h, ...heights.map(value => Math.max(0, value - 25)));
+    hub.y = endConnected + (height - hub.h) / 2;
+    endConnected += height + 55;
+  } else if (groups.some(group => [...group.distance.values()].some(distance => distance > 1))) {
+    for (const group of groups) {
+      const maxDistance = Math.max(...group.distance.values());
+      const levels = Array.from({ length: maxDistance + 1 }, (_, distance) =>
+        group.members.filter(node => group.distance.get(node.name) === distance));
+      levels[0] = group.hubs;
+      for (let distance = 1; distance < levels.length; distance++) {
+        const parents = levels[distance - 1];
+        const averageParent = node => {
+          const indexes = parents.flatMap((parent, i) => neighbors.get(node.name).has(parent.name) ? [i] : []);
+          return indexes.reduce((sum, i) => sum + i, 0) / indexes.length;
+        };
+        levels[distance].sort((a, b) => averageParent(a) - averageParent(b));
+      }
+      const names = new Set(group.members.map(node => node.name));
+      const groupEdges = edges.filter(edge => names.has(edge.metadata.fromTable) && names.has(edge.metadata.toTable));
+      const rowSize = Math.max(...levels.map(level => level.length));
+      for (let distance = maxDistance; distance >= 0; distance--) {
+        const level = levels[distance];
+        const sameRow = groupEdges.filter(edge => group.distance.get(edge.metadata.fromTable) === distance
+          && group.distance.get(edge.metadata.toTable) === distance);
+        const betweenRows = groupEdges.filter(edge =>
+          Math.max(group.distance.get(edge.metadata.fromTable), group.distance.get(edge.metadata.toTable)) === distance
+          && Math.abs(group.distance.get(edge.metadata.fromTable) - group.distance.get(edge.metadata.toTable)) === 1);
+        const rowY = endConnected + sameRow.length * 16;
+        level.forEach((node, i) => {
+          node.x = 45 + (rowSize - level.length) * 155 + i * 310;
+          node.y = rowY;
+        });
+        for (const [i, edge] of sameRow.entries()) {
+          routes.set(edge, { position: 'layered', y: endConnected - 30 + i * 16, edges: sameRow });
+        }
+        const rowHeight = Math.max(...level.map(node => node.h));
+        for (const [i, edge] of betweenRows.entries()) {
+          routes.set(edge, { position: 'layered', y: rowY + rowHeight + 25 + i * 14, edges: betweenRows });
+        }
+        endConnected = rowY + rowHeight + 55 + betweenRows.length * 14;
+      }
+    }
   } else if (hubs.length > 1) {
     for (const group of groups) {
       const upper = group.members.filter(node => !group.hubs.includes(node));
@@ -215,7 +316,7 @@ export function renderModelMap(model, index) {
     endConnected += padding;
   }
   const disconnectedY = endConnected + 35;
-  if (!nativeLayout) place(disconnected, columns, 45, disconnectedY);
+  if (!nativeLayout && disconnected.length) place(disconnected, disconnected.length, 45, disconnectedY);
   const width = Math.max(...nodes.map(n => n.x + 260)) + 110;
   const height = Math.max(...nodes.map(n => n.y + n.h)) + 70;
   const prefix = `map-${index}`;
@@ -256,8 +357,10 @@ export function renderModelMap(model, index) {
     if (route) {
       x1 = portX(a, r, route) - (a === b ? 25 : 0);
       x2 = portX(b, r, route) + (a === b ? 25 : 0);
-      const top1 = route.position === 'top' || (route.position === 'middle' && route.hubNames.has(a.name));
-      const top2 = route.position === 'top' || (route.position === 'middle' && route.hubNames.has(b.name));
+      const top1 = route.position === 'layered' ? a.y >= b.y
+        : route.position === 'top' || (route.position === 'middle' && route.hubNames.has(a.name));
+      const top2 = route.position === 'layered' ? b.y >= a.y
+        : route.position === 'top' || (route.position === 'middle' && route.hubNames.has(b.name));
       y1 = a.y + (top1 ? 0 : a.h);
       y2 = b.y + (top2 ? 0 : b.h);
       d = `M${x1} ${y1} V${route.y} H${x2} V${y2}`;
