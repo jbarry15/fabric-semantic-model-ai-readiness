@@ -543,6 +543,35 @@ test('empty and invalid model definitions stop, not pass', () => {
   assert.throws(() => normalizeModel({ 'model.bim': JSON.stringify(broken) }), /absent table/);
 });
 
+test('multiline model descriptions are normalized for assessment without changing DAX', () => {
+  const raw = baseModel();
+  raw.model.description = ['Model line one', 'Model line two'];
+  const table = raw.model.tables[0];
+  table.description = ['Sales', 'by order'];
+  table.columns[0].description = ['Amount', 'in USD'];
+  table.measures[0].description = ['Total', '', 'in USD'];
+  table.measures[0].expression = ['SUM(', "'Sales'[Amount])"];
+  table.hierarchies = [{ name: 'Hierarchy', description: ['Drill', 'path'], levels: [{ column: 'Amount', description: ['Level', 'description'] }] }];
+  table.calculationGroup = { calculationItems: [{ name: 'Current', description: ['Current', 'period'], expression: 'SELECTEDMEASURE()' }] };
+  const captured = normalizeModel({ 'model.bim': JSON.stringify(raw) }, { name: 'Sales', source: 'synthetic definition' });
+  assert.equal(captured.model.description, 'Model line one\nModel line two');
+  assert.equal(captured.model.tables[0].description, 'Sales\nby order');
+  assert.equal(captured.model.tables[0].columns[0].description, 'Amount\nin USD');
+  assert.equal(captured.model.tables[0].measures[0].description, 'Total\n\nin USD');
+  assert.equal(captured.model.tables[0].hierarchies[0].levels[0].description, 'Level\ndescription');
+  assert.equal(captured.model.tables[0].calculationGroup.calculationItems[0].description, 'Current\nperiod');
+  assert.deepEqual(captured.model.tables[0].measures[0].expression, table.measures[0].expression);
+  const assessed = assess(captured);
+  assert.equal(result(assessed, '202').result, 'no issue detected');
+  assert.equal(assessed.reviewEvidence.find(item => item.kind === 'measure').metadata.description, 'Total\n\nin USD');
+  assert.equal(assessed.reviewEvidence.find(item => item.kind === 'table').metadata.calculationItems[0].description, 'Current\nperiod');
+  for (const invalid of [[1], ['text', null], { text: 'description' }, 1]) {
+    const bad = baseModel();
+    bad.model.tables[0].description = invalid;
+    assert.throws(() => normalizeModel({ 'model.bim': JSON.stringify(bad) }), /descriptions must/);
+  }
+});
+
 test('TMSL createOrReplace wrapper is accepted', () => {
   const wrapped = { createOrReplace: { database: baseModel() } };
   assert.equal(normalizeModel({ 'model.bim': JSON.stringify(wrapped) }).model.tables[0].name, 'Sales');
@@ -1585,6 +1614,7 @@ test('scan command runs through mocked REST collection to standalone HTML and JS
   assert.equal(await main(args, { client }), 0);
   const html = await readFile(path.join(output, 'index.html'), 'utf8');
   assert.ok(html.startsWith('<!doctype html>'));
+  assert.match(html, /Preliminary scan: assistant review not completed/);
   assert.ok(html.includes(`Finance &amp; Sales (${W})`));
   assert.ok(html.includes(`Contoso &mdash; Finance &amp; Sales (${W})`));
   const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
@@ -1604,6 +1634,26 @@ test('scan command runs through mocked REST collection to standalone HTML and JS
   assert.equal(report.models[0].optionalDiagnostics.length, 5);
   assert.ok(report.models[0].customerValidation.some(v => v.mandatory));
   await assert.rejects(() => main(args, { client }), /already exists/);
+});
+
+test('live scan accepts multiline descriptions and reports model failures in errors', async t => {
+  const output = path.join(await temp(t), 'report');
+  const valid = baseModel();
+  valid.model.tables[0].description = ['Synthetic table', 'Second line'];
+  const invalid = baseModel();
+  invalid.model.tables[0].description = ['Synthetic description', 2];
+  const client = api(async url => {
+    if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Synthetic workspace' });
+    if (url.includes('getDefinition')) return response(definition({ 'model.bim': JSON.stringify(url.includes(M) ? valid : invalid) }));
+    return response({ value: [{ id: M, displayName: 'Good' }, { id: O, displayName: 'Invalid' }] });
+  });
+  assert.equal(await main(['scan', '--tenant', W, '--workspace', W, '--out', output], { client }), 2);
+  const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
+  assert.equal(report.models[0].captureStatus, 'SUCCESS');
+  assert.equal(report.models[0].reviewEvidence.find(item => item.kind === 'table').metadata.description, 'Synthetic table\nSecond line');
+  assert.equal(report.models[1].captureStatus, 'FAILED');
+  assert.ok(report.errors.some(error => error.modelId === O && /descriptions must/.test(error.detail)));
+  assert.match(await readFile(path.join(output, 'index.html'), 'utf8'), /Model capture failed: Model descriptions must/);
 });
 
 test('scan keeps a successful model and visibly reports a workspace name lookup failure', async t => {
@@ -1635,7 +1685,10 @@ test('scan retains partial and failed captures with a nonzero exit', async t => 
     const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
     assert.equal(report.models[0].captureStatus, expected);
     assert.ok((await readFile(path.join(output, 'index.html'), 'utf8')).startsWith('<!doctype html>'));
-    if (expected === 'FAILED') assert.deepEqual(report.models[0].findings, []);
+    if (expected === 'FAILED') {
+      assert.deepEqual(report.models[0].findings, []);
+      assert.ok(report.errors.some(error => error.modelId === M && /Expected model\.bim/.test(error.detail)));
+    }
   }
 });
 
@@ -2502,6 +2555,8 @@ test('review CLI enriches existing scan outputs locally without changing origina
   const assessment = path.join(dir, 'assessment.json'), recommendations = path.join(dir, 'review.json');
   await writeFile(assessment, original);
   await writeFile(recommendations, JSON.stringify(draftReview(report)));
+  assert.equal(await reviewMain(['--verify', '--assessment', assessment]), 2);
+  assert.match(render(report), /Preliminary scan: assistant review not completed/);
   const out = path.join(dir, 'reviewed');
   assert.equal(await reviewMain(['--assessment', assessment, '--recommendations', recommendations, '--out', out]), 0);
   assert.equal(await readFile(assessment, 'utf8'), original);
@@ -2509,5 +2564,20 @@ test('review CLI enriches existing scan outputs locally without changing origina
   assert.equal(reviewed.models[1].captureStatus, 'FAILED');
   assert.equal(reviewed.models[1].contextualReview, null);
   assert.equal(reviewed.models[0].contextualReview.areas.length, 8);
+  assert.equal(await reviewMain(['--verify', '--assessment', path.join(out, 'assessment.json')]), 0);
+  assert.doesNotMatch(render(reviewed), /Preliminary scan: assistant review not completed/);
+  const missingReview = path.join(dir, 'missing-review.json');
+  await writeFile(missingReview, JSON.stringify({
+    ...reviewed, models: [reviewed.models[0], { ...reviewed.models[0], id: O, contextualReview: null }],
+  }));
+  assert.equal(await reviewMain(['--verify', '--assessment', missingReview]), 2);
+  await assert.rejects(() => reviewMain(['--verify', '--assessment', assessment, '--out', out]), /cannot be combined/);
+  reviewed.models[0].contextualReview.areas[0].observations.pop();
+  const malformed = path.join(dir, 'malformed-review.json');
+  await writeFile(malformed, JSON.stringify(reviewed));
+  await assert.rejects(() => reviewMain(['--verify', '--assessment', malformed]), /observation for every/);
+  const noModels = path.join(dir, 'no-models.json');
+  await writeFile(noModels, JSON.stringify({ ...report, models: [report.models[1]] }));
+  assert.equal(await reviewMain(['--verify', '--assessment', noModels]), 2);
   await assert.rejects(() => reviewMain(['--assessment', assessment, '--recommendations', recommendations, '--out', out]), /EEXIST/);
 });

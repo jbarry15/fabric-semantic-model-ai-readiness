@@ -67,6 +67,11 @@ M365 Copilot and hosts without local script execution are not supported.
 
 ## Prerequisites and access approval
 
+- The scanner's first report is preliminary: automated checks alone are not the
+  assistant-led review. From the skill directory, verify the reviewed output
+  after attaching the review with `node scripts/review.mjs --verify --assessment <reviewed-assessment.json>`.
+  Verification checks review records, not answer correctness. Capture failures
+  appear in `assessment.json` under `errors` and in the HTML collection summary.
 - **Node.js 22 or later** and **Azure CLI** with an approved tenant sign-in.
   No npm dependencies, Python, notebook, Lakehouse, reporting semantic model,
   Fabric App or MCP server is needed.

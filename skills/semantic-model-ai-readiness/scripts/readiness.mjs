@@ -92,14 +92,17 @@ export async function main(args = process.argv.slice(2), { client: providedClien
     context: { domain: values.domain, agent: values.agent, consumption: values.consumption, businessContext: values['business-context'], questions: [] },
     scope: { workspaceIds: values.workspace, modelIds: values.model, ...(values['report-workspace'].length ? { reportWorkspaceIds: values['report-workspace'] } : {}) },
     inventory: collection.inventory, workspaces,
-    errors: [...(governance?.errors ?? []).map(error => ({ ...error, detail: `Admin governance collection: ${error.detail}` })), ...collection.errors],
+    errors: [...(governance?.errors ?? []).map(error => ({ ...error, detail: `Admin governance collection: ${error.detail}` })), ...collection.errors,
+      ...collection.models.filter(model => model.captureStatus === 'FAILED').map(model => ({
+        scope: model.workspaceId, modelId: model.id, detail: `Model capture failed: ${model.error}`,
+      }))],
     models: assessed,
   };
   const output = await writeOutputs(values.out, {
     'index.html': render(report), 'assessment.json': JSON.stringify(report, null, 2),
   });
   const incomplete = report.errors.length || report.models.some(m => m.captureStatus !== 'SUCCESS' || m.reportMetadata?.status === 'partial');
-  console.log(`Report: ${path.join(output, 'index.html')}\nEvidence: ${path.join(output, 'assessment.json')}\n${report.models.length} targeted models; ${incomplete ? 'partial/failed collection (review coverage)' : 'complete definition capture'}. Not an AI-readiness certification.`);
+  console.log(`Preliminary scan report: ${path.join(output, 'index.html')}\nEvidence: ${path.join(output, 'assessment.json')}\n${report.models.length} targeted models; ${incomplete ? 'partial/failed collection (review coverage)' : 'complete definition capture'}. Assistant review has not been attached. Complete the skill's review and verify the reviewed assessment before delivering it as final.`);
   return incomplete ? 2 : 0;
 }
 

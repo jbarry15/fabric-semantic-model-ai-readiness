@@ -17,6 +17,28 @@ const learnUrl = value => {
   return url.href;
 };
 
+export function verifyAttachedReview(report) {
+  if (!report || !Array.isArray(report.models)) throw new Error('Review verification requires a valid assessment.json.');
+  const captured = report.models.filter(model => model.captureStatus !== 'FAILED');
+  const failed = report.models.length - captured.length;
+  if (!captured.length) return { complete: false, captured: 0, failed, reason: 'No models were captured for assistant review.' };
+  const missing = captured.filter(model => !model.contextualReview).length;
+  if (missing || typeof report.contextualReviewAttachedAt !== 'string' || !report.contextualReviewAttachedAt.trim()) {
+    return { complete: false, captured: captured.length, failed, reason: `Assistant review is not attached for ${missing || 'one or more'} captured models, or its attachment record is missing.` };
+  }
+  const reviewer = captured[0].contextualReview.reviewer;
+  if (captured.some(model => model.contextualReview.reviewer !== reviewer)) {
+    throw new Error('Attached model reviews must have the same reviewer.');
+  }
+  attachReview(report, {
+    runId: report.runId, reviewer,
+    models: captured.map(model => ({
+      ...model.contextualReview, id: model.id, workspaceId: model.workspaceId,
+    })),
+  });
+  return { complete: true, captured: captured.length, failed };
+}
+
 export function attachReview(report, draft) {
   if (report.schemaVersion !== '4.0' || report.mode !== 'scan' || !report.runId
     || ![2, REVIEW_CONTRACT_VERSION].includes(report.reviewContractVersion)

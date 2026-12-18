@@ -45,7 +45,7 @@ optional context, never proof of alignment.
 Use the host's file-read/list/write tools, public documentation fetch/search tools,
 terminal (`powershell` on Windows or `bash` on Linux/macOS), and user-question/
 confirmation tool. Use `scripts/readiness.mjs` for live collection and deterministic
-assessment, and `scripts/review.mjs` only to attach local recommendations. No MCP server,
+assessment, and `scripts/review.mjs` to attach and verify local review records. No MCP server,
 Python, npm install, browser or model-authoring tool is required. Do not
 pre-approve shell tools or weaken host permissions.
 
@@ -75,6 +75,13 @@ pre-approve shell tools or weaken host permissions.
   evidence gaps explicitly instead of repeatedly asking for the same approval.
 
 ### Assessment steps
+
+**Completion gate:** A successful `scan` creates a preliminary report, not a
+completed assistant review. Continue to steps 6–8 for every captured model even
+when optional AI artifacts or business context were not returned. Do not present
+the scan's `index.html` as the final reviewed report. Before delivery, run the
+verification in step 8 on the reviewed output. If review or verification cannot
+be completed, explicitly say the review is incomplete and provide the reason.
 
 1. **Agree on scope and handling.** Confirm exact tenant and workspace/model
    IDs, intended consumption experience and output directory. Ask about business
@@ -211,14 +218,26 @@ pre-approve shell tools or weaken host permissions.
    Suggest owner-confirmed changes, never execute them.
    For Prep for AI, route users to supported Power BI configuration, never rewrite
    artifacts. Run `scripts/review.mjs` to produce the reviewed HTML/JSON in a new
-   directory. These files are generated from API-captured evidence, not supplied
-   model inputs. Do not ask the user to author JSON, and do not hand-edit capture
+   directory (the `$reviewedOutput` path used below). These files are generated
+   from API-captured evidence, not supplied model inputs. Do not ask the user to author JSON, and do not hand-edit capture
    artifacts or HTML. If review is blocked,
    attach explicit unavailable/owner-validation statuses, not invented findings.
    If attachment fails, explain the error and do not claim a reviewed report exists.
    Fifteen base automated checks plus one conditional schema check are not a full
    business-quality verdict. Customer validation remains pending; do not invent scores.
-8. **Deliver locally.** Link the reviewed absolute `index.html` path first, then
+8. **Verify and deliver locally.** Verify the `assessment.json` written by
+   `scripts/review.mjs`, not the preliminary scan:
+
+   ```powershell
+   node "$skillDir\scripts\review.mjs" --verify --assessment "$reviewedOutput\assessment.json"
+   ```
+
+   Exit `0` confirms review records for all captured models passed the review
+   contract; it does not validate answers or remove evidence limitations. Exit
+   `2` means no captured model or missing review records; report the review as
+   incomplete. Any other error is a verification failure; explain it rather than
+   claiming completion. Always report failed captures separately.
+   Link the verified reviewed absolute `index.html` path first, then
    `assessment.json`. The HTML opens directly without a server or external
    resources. One model dropdown controls the findings, three recommendation
    categories with a brief review scope, assessment-wide validation and a
