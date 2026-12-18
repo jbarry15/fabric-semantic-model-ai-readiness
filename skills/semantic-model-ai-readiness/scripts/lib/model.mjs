@@ -59,8 +59,18 @@ export function decodeParts(response) {
   return parts;
 }
 
+function normalizeDescription(item) {
+  const value = item.description;
+  if (value == null || typeof value === 'string') return;
+  if (!Array.isArray(value) || !value.every(line => typeof line === 'string')) {
+    throw new Error('Model descriptions must be strings or arrays of strings.');
+  }
+  item.description = value.join('\n');
+}
+
 function validateModel(model) {
   if (!model || !Array.isArray(model.tables) || !model.tables.length) throw new Error('Model must contain a nonempty tables array.');
+  normalizeDescription(model);
   for (const list of [model.tables, model.relationships ?? [], model.roles ?? [],
     ...model.tables.flatMap(t => [t.columns ?? [], t.measures ?? [], t.hierarchies ?? [], t.partitions ?? []])]) {
     if (!Array.isArray(list) || list.some(item => !item || typeof item.name !== 'string')) {
@@ -69,7 +79,7 @@ function validateModel(model) {
     const names = list.map(item => item.name.toLowerCase());
     if (new Set(names).size !== names.length) throw new Error('Duplicate object names in a model collection.');
     for (const item of list) {
-      if (item.description != null && typeof item.description !== 'string') throw new Error('Model descriptions must be strings.');
+      normalizeDescription(item);
       for (const key of ['isHidden', 'isActive', 'isDefaultLabel', 'isKey']) {
         if (item[key] != null && typeof item[key] !== 'boolean') throw new Error(`Invalid boolean model property: ${key}`);
       }
@@ -84,10 +94,12 @@ function validateModel(model) {
       || (t.calculationGroup.calculationItems ?? []).some(i => !i || typeof i.name !== 'string'))) {
       throw new Error('Invalid calculation item collection in returned model metadata.');
     }
+    for (const item of t.calculationGroup?.calculationItems ?? []) normalizeDescription(item);
     for (const h of t.hierarchies ?? []) {
       if (!Array.isArray(h.levels ?? []) || (h.levels ?? []).some(l => !l || typeof l.column !== 'string')) {
         throw new Error('Invalid hierarchy levels in returned model metadata.');
       }
+      for (const level of h.levels ?? []) normalizeDescription(level);
     }
   }
   for (const r of model.relationships ?? []) {

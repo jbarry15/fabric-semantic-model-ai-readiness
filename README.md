@@ -101,6 +101,11 @@ The report also shows the model's `configuredBy` identity when the scoped Power
 BI dataset API returns it. This identity is saved in the report and may differ
 from the accountable business owner; confirm ownership separately.
 
+A scan first produces a **preliminary report** with automated checks only.
+The assistant must complete and attach its contextual review before delivering
+the reviewed report. The initial report displays a warning when that step is
+missing; it is not an AI-readiness verdict.
+
 Under AI readiness review, suggested test prompts provide model-based starting points to adapt and run in
 the intended AI experience. They are not verified answers or executed tests.
 Define expected results with the model owner and compare them with trusted data.

@@ -326,7 +326,9 @@ node ".\skills\semantic-model-ai-readiness\scripts\readiness.mjs" scan --tenant 
 ```
 
 That direct command creates automated findings and evidence only; use the skill
-prompt above for the completed assistant review.
+prompt above for the completed assistant review. The initial HTML is explicitly
+marked preliminary; it is not a completed AI review. After the assistant attaches
+its review, it verifies the reviewed assessment before delivering the report.
 
 Use an approved output location and a **new folder name for every run**.
 The assistant may use separate new subfolders for capture and the reviewed report.
