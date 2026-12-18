@@ -202,6 +202,13 @@ does not author or supply it. Its internal shape is:
       "id": "EXACT model ID",
       "workspaceId": "EXACT workspace ID",
       "questionCoverage": [],
+      "suggestedTestPrompts": [
+        {
+          "category": "common",
+          "text": "What is the value of the captured revenue measure?",
+          "evidenceRefs": ["E1"]
+        }
+      ],
       "areas": [
         {
           "areaId": "descriptions",
@@ -302,6 +309,15 @@ assistant must inspect all relevant records and cite the ones supporting each
 observation. Unavailable evidence must never be disguised as an evidence-backed
 review merely to satisfy the validator.
 
+For each model, `suggestedTestPrompts` contains up to 12 items with category
+`common`, `ambiguous`, or `edge`, prompt `text`, and nonempty `evidenceRefs`.
+Use only captured model refs or `context` when business context was supplied.
+Base suggestions on visible fields and approved context; do not claim questions,
+filter paths, expected results, or answers were verified. The owner should
+adapt placeholders, define expected results and test the intended experience.
+If the field is omitted for compatibility, the report uses its metadata-based
+templates; an empty array explicitly records that no prompts were supported.
+
 ### Compatibility fields
 
 This is maintenance detail for older saved reports and test examples, not an
@@ -350,7 +366,8 @@ visible numeric column set to sum, the reason can state that setting, the impact
 can say that adding order IDs may not produce a meaningful result, and the action
 can ask the owner to confirm its purpose and change summarization if appropriate.
 This is an illustrative pattern, not a finding to copy into another model. Do
-not invent questions, business consequences, wrong answers or runtime behavior.
+not present suggested test questions as actual customer requests, or invent
+business consequences, wrong answers or runtime behavior.
 If the available evidence cannot support an impact, omit it and state the
 limitation where relevant. The field remains optional for prior reviews; their
 reason is shown as a finding without a separately invented impact. Each
@@ -513,6 +530,7 @@ there is no force/overwrite option. `index.html` is the reader-facing report,
 | `findings[]` | Fifteen metadata checks plus conditional AI exposure check; empty for failed targets. |
 | `guidanceCoverage[]` | Eight review areas, boundaries, executed check IDs and available configuration; initially not reviewed. |
 | `reviewEvidence[]` | Model-local refs and selected metadata: DAX, calculated columns/items, sorting/key/category properties, static/dynamic formats and returned instructions. Sensitive, not a raw definition export. |
+| `suggestedTestPrompts[]` | Metadata-based starting points, categorized and linked to model-local evidence; not executed or verified. An attached assistant review may supply contextual alternatives. |
 | `contextualReview` | Null until attached; then reviewer, judgment label and eight areas with observations/recommendations. Not owner approval. New API assessments use empty `questionCoverage`. |
 | `businessQuestions` | Legacy/synthetic model-specific context; not produced by the live CLI or displayed as cards. |
 | `configurationEvidence[]` | Four entries: `key`, `title`, availability `status`, `detail`, `evidenceSource`; absent for failed targets. |

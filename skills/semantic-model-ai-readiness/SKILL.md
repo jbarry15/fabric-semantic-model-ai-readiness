@@ -84,7 +84,7 @@ pre-approve shell tools or weaken host permissions.
    input file. Record approved context as text with `--business-context` if useful.
    Do not invent trusted expected results. Model metadata must come from APIs.
    Domain and target agent are optional, not required. Confirm customer approval
-   for metadata collection, persistence of workspace names, selected descriptions, measure/column/item
+   for metadata collection, persistence of workspace names, returned configured-by identities, selected descriptions, measure/column/item
    DAX, measure display folders, dynamic format expressions, and instructions
    in the review packet, and the
    signed-in identity. Never infer
@@ -174,6 +174,14 @@ pre-approve shell tools or weaken host permissions.
    question-mapping workflow. Use `questionCoverage: []` for new API assessments;
    this field remains for report compatibility. Missing owner context is a
    limitation, not a model defect.
+   For each reviewed model, provide up to 12 `suggestedTestPrompts` in
+   `review.json`, using categories `common`, `ambiguous`, and `edge` when
+   supported. Cite model evidence refs or supplied business context for each.
+   Suggest realistic questions using visible metadata and approved context,
+   not hidden objects or invented facts. Make intentional ambiguity clear and
+   use placeholders where actual values or dates are unknown. These are
+   suggestions for an owner to adapt and run, not verified questions, answers,
+   or results. Use an empty array if evidence does not support a suggestion.
    If `reportMetadata` was collected, include `reportReview` in the model's
    review: status `reviewed` or `unavailable`, a detail, and recommendations.
    Each recommendation has title, reason, recommendation, documentationUrl and

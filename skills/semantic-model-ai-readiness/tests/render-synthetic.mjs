@@ -29,6 +29,9 @@ const models = scenarios.map((scenario, index) => {
     id: `00000000-0000-0000-0000-00000000000${index + 2}`,
     workspaceId: portfolio ? `10000000-0000-0000-0000-${String(Math.max(1, index)).padStart(12, '0')}` : '00000000-0000-0000-0000-000000000001', name: scenario.name,
     source: 'Bundled synthetic fixture; no tenant connection or scan',
+    configuredBy: index === 0
+      ? { status: 'captured', value: 'sample.owner@example.invalid', source: 'Synthetic example' }
+      : { status: 'not returned', detail: 'Configured-by metadata was not returned in this synthetic example.' },
   };
   readQuestions(JSON.stringify(scenario.questions));
   const captured = assess(normalizeModel(scenario.parts, identity));

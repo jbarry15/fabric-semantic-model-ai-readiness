@@ -6,6 +6,22 @@ const keyLike = name => /(^|[\s_])(?:id|key|guid|uuid|sk|fk)(?:$|[\s_])|(?:Id|Ke
 const technical = name => /^(?:dim|fact|tbl)[_-]|[_]{2,}|^[A-Z]{2,}_[A-Z_0-9]+$/.test(name);
 const label = item => item.table ? `${item.table}[${item.name}]` : item.name;
 
+function suggestedTestPrompts(evidence) {
+  const measure = evidence.find(item => item.kind === 'measure' && item.metadata.isHidden === false);
+  const column = evidence.find(item => item.kind === 'column' && item.metadata.isHidden === false
+    && !item.metadata.isKey && !keyLike(item.name.slice(item.name.indexOf('[') + 1, -1)));
+  const subject = measure ?? column;
+  if (!subject) return [];
+  const common = measure ? `What is ${subject.name}?` : `Show the available values of ${subject.name}.`;
+  const prompts = [{ category: 'common', text: common, evidenceRefs: [subject.ref] }];
+  if (measure && column) {
+    prompts.push({ category: 'common', text: `Show ${measure.name} by ${column.name}.`, evidenceRefs: [measure.ref, column.ref] });
+  }
+  prompts.push({ category: 'ambiguous', text: `Tell me about ${subject.name}.`, evidenceRefs: [subject.ref] });
+  prompts.push({ category: 'edge', text: `${measure ? `What is ${subject.name}` : `Show ${subject.name}`} for [a valid filter value with no matching records]?`, evidenceRefs: [subject.ref] });
+  return prompts;
+}
+
 export function assess(input) {
   const { model, prep } = input;
   const tables = model.tables;
@@ -46,9 +62,10 @@ export function assess(input) {
   set('308', groups.length ? (groupGaps.length ? 'issue detected' : 'no issue detected') : 'not applicable',
     `${groups.length} calculation groups; ${groupGaps.length} lack a described column. Column description presence does not prove item usage is explained.`, groupGaps);
   const linked = new Set(relationships.flatMap(r => [r.fromTable, r.toTable]));
-  const disconnected = tables.length > 1 ? tables.filter(t => visible(t) && !linked.has(t.name)) : [];
-  set('701', tables.length > 1 ? (disconnected.length ? 'issue detected' : 'no issue detected') : 'not applicable',
-    `${disconnected.length} visible tables have no relationship endpoint. Parameter/measure tables can intentionally be disconnected; no star-schema verdict is inferred.`, disconnected);
+  const relationshipTables = tables.filter(t => !t.calculationGroup);
+  const disconnected = relationshipTables.length > 1 ? relationshipTables.filter(t => visible(t) && !linked.has(t.name)) : [];
+  set('701', relationshipTables.length > 1 ? (disconnected.length ? 'issue detected' : 'no issue detected') : 'not applicable',
+    `${disconnected.length} visible non-calculation-group tables have no relationship endpoint. Calculation groups are excluded; parameter/measure tables can intentionally be disconnected. No star-schema verdict is inferred.`, disconnected);
   const hierarchyGaps = tables.flatMap(t => (t.hierarchies ?? [])
     .filter(h => !(h.levels ?? []).length || h.levels.some(l => !(t.columns ?? []).some(c => c.name === l.column)))
     .map(h => ({ ...h, table: t.name })));
@@ -133,9 +150,12 @@ export function assess(input) {
         : 'Instructions were not returned; configuration absence is not proven.' },
   ].map(item => ({ ...item, evidenceSource: input.source }));
   const g = input.governance;
+  const configuredByEvidence = input.configuredBy?.status === 'captured'
+    ? `Configured-by metadata observed via ${input.configuredBy.source}. `
+    : '';
   const customerValidation = [
     { title: 'Ownership, governance and approved reuse', detail: 'Confirm accountable owner/support, domain, curated source quality, classification and production approval.',
-      evidence: g ? `Configured-by metadata ${g.configuredBy ? 'observed' : 'not returned'}; endorsement: ${g.endorsement ?? 'not returned'}; sensitivity label ${g.sensitivityLabel ? 'identifier observed' : 'not returned'}. None establishes approval.` : 'Admin governance context not supplied.' },
+      evidence: `${configuredByEvidence}${g ? `Admin configured-by metadata ${g.configuredBy ? 'observed' : 'not returned'}; endorsement: ${g.endorsement ?? 'not returned'}; sensitivity label ${g.sensitivityLabel ? 'identifier observed' : 'not returned'}. None establishes approval.` : 'Admin governance context not supplied.'}` },
     { title: 'Business modeling context', detail: 'Confirm fact/dimension roles, grain, date/fiscal behavior, appropriate row labels and justified denormalization.' },
     { title: 'Prep for AI quality and agent scope', detail: 'Review effective AI schema, instruction meaning and useful Verified Answers; align actual Data Agent table selection with the intended questions.' },
     { title: 'Effective-user security and data handling', mandatory: true,
@@ -147,12 +167,13 @@ export function assess(input) {
   ].map(item => ({ ...item, status: 'pending customer validation', documentationUrl: OPTIMIZE }));
   const gapStatus = findings.some(f => f.result === 'issue detected') ? 'Issues detected' : 'No issues detected by executed checks';
   findings.sort((a, b) => RULES.findIndex(r => r.checkId === a.checkId) - RULES.findIndex(r => r.checkId === b.checkId));
+  const evidence = reviewEvidence(input);
   return {
     id: input.id, workspaceId: input.workspaceId, name: input.name, source: input.source,
-    captureStatus: input.captureStatus, coverage: input.coverage, gapStatus,
+    captureStatus: input.captureStatus, coverage: input.coverage, configuredBy: input.configuredBy, gapStatus,
     counts: { tables: tables.length, columns: columns.length, measures: measures.length, relationships: relationships.length },
     findings, configurationEvidence, guidanceCoverage: guidanceCoverage(findings, configurationEvidence),
-    reviewEvidence: reviewEvidence(input), contextualReview: null,
+    reviewEvidence: evidence, suggestedTestPrompts: suggestedTestPrompts(evidence), modelMapLayout: input.modelMapLayout, contextualReview: null,
     notAssessed: NOT_ASSESSED.map(item => ({ ...item })),
     optionalDiagnostics: OPTIONAL_DIAGNOSTICS.map(item => ({ ...item })),
     customerValidation,

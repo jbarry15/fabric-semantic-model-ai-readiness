@@ -132,6 +132,25 @@ export function attachReview(report, draft) {
         mapping: Object.fromEntries(dimensions.map(d => [d, text(q.mapping[d], `Question ${d}`)])), evidenceRefs: cited,
       };
     });
+    let suggestedTestPrompts;
+    if (entry.suggestedTestPrompts !== undefined) {
+      if (!Array.isArray(entry.suggestedTestPrompts) || entry.suggestedTestPrompts.length > 12) {
+        throw new Error('Suggested test prompts must be an array of at most 12 items.');
+      }
+      suggestedTestPrompts = entry.suggestedTestPrompts.map(prompt => {
+        if (!prompt || !['common', 'ambiguous', 'edge'].includes(prompt.category)
+          || typeof prompt.text !== 'string' || !prompt.text.trim() || prompt.text.length > 1000) {
+          throw new Error('Each suggested test prompt requires a supported category and nonempty text of at most 1000 characters.');
+        }
+        const cited = evidenceRefs(prompt.evidenceRefs, 'Suggested test prompt', true);
+        const hasContext = ['businessContext', 'domain'].some(key =>
+          typeof report.context?.[key] === 'string' && report.context[key].trim());
+        if (cited.includes('context') && !hasContext && !questions.length) {
+          throw new Error('Suggested test prompts cannot cite unavailable business context.');
+        }
+        return { category: prompt.category, text: prompt.text, evidenceRefs: cited };
+      });
+    }
     let reportReview;
     if (model.reportMetadata && entry.reportReview === undefined) {
       throw new Error('Review must explicitly cover collected report metadata or mark it unavailable.');
@@ -157,6 +176,7 @@ export function attachReview(report, draft) {
         }) };
     }
     reviewed.set(key, { reviewer, kind: 'Assistant/contextual judgment; not deterministic or owner approval', areas, questionCoverage,
+      ...(suggestedTestPrompts !== undefined ? { suggestedTestPrompts } : {}),
       ...(reportReview ? { reportReview } : {}) });
   }
   return {

@@ -1,7 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
-const relevant = name => name === 'model.bim' || /^Copilot\/.*\.(json|md)$/i.test(name);
+const relevant = name => name === 'model.bim' || name === 'diagramLayout.json' || /^Copilot\/.*\.(json|md)$/i.test(name);
 
 export function parseJson(text, label) {
   try {
@@ -105,6 +105,36 @@ function validateModel(model) {
   return model;
 }
 
+function diagramLayout(text, tables) {
+  if (text == null) return { status: 'unavailable', detail: 'No saved diagram layout was returned.' };
+  let layout;
+  try {
+    layout = parseJson(text, 'diagramLayout.json');
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return { status: 'unavailable', detail: 'The returned diagram layout could not be read.' };
+  }
+  if (!Array.isArray(layout?.diagrams)) return { status: 'unavailable', detail: 'The returned diagram layout has no usable diagrams.' };
+  const priority = name => name === layout.defaultDiagram ? 0 : name === layout.selectedDiagram ? 1 : name === 'All tables' ? 2 : 3;
+  const diagrams = layout.diagrams.filter(diagram => typeof diagram?.name === 'string' && Array.isArray(diagram.nodes))
+    .sort((a, b) => priority(a.name) - priority(b.name));
+  for (const diagram of diagrams) {
+    const positions = [];
+    for (const table of tables) {
+      const byLineage = table.lineageTag ? diagram.nodes.filter(node => node?.nodeLineageTag === table.lineageTag) : [];
+      const matches = byLineage.length ? byLineage : diagram.nodes.filter(node => node?.nodeIndex === table.name);
+      if (matches.length !== 1) break;
+      const { x, y } = matches[0].location ?? {};
+      if (![x, y].every(value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1_000_000)) break;
+      positions.push({ name: table.name, x, y });
+    }
+    if (positions.length === tables.length && new Set(positions.map(position => `${position.x},${position.y}`)).size === tables.length) {
+      return { status: 'captured', name: diagram.name, positions };
+    }
+  }
+  return { status: 'unavailable', detail: 'No returned diagram contained usable positions for every table.' };
+}
+
 export function normalizeModel(parts, identity = {}) {
   const bim = parts['model.bim'];
   if (!bim) throw new Error('Expected model.bim in the requested TMSL definition; exported-model and TMDL assessment are not supported.');
@@ -130,7 +160,8 @@ export function normalizeModel(parts, identity = {}) {
     }
   }
   return {
-    ...identity, name: identity.name || 'Semantic model', model, prep, complete: true,
+    ...identity, name: identity.name || 'Semantic model', model, prep,
+    modelMapLayout: diagramLayout(parts['diagramLayout.json'], model.tables), complete: true,
     captureStatus: prep.errors.length ? 'PARTIAL' : 'SUCCESS',
     coverage: [
       { source: 'TMSL definition', status: 'captured', detail: 'Model metadata captured through Fabric getDefinition; configured state, not runtime proof.' },

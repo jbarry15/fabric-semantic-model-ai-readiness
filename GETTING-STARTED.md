@@ -15,8 +15,12 @@ Use your organization's approved installation process. Install these on the
 | Required software | Why it is needed | Official download or installation instructions |
 |---|---|---|
 | Node.js **22 or later** | Runs the collector, checks and report generator. | [Download Node.js](https://nodejs.org/en/download). Choose a supported LTS version, Windows and the installer matching your computer. |
-| Azure CLI | Signs in to your approved tenant and supplies API authentication. | [Install Azure CLI on Windows](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows). Use the official Windows installer or WinGet instructions. |
+| Azure CLI | Signs in to your approved tenant and supplies API authentication. | [Download the 64-bit Windows MSI](https://aka.ms/installazurecliwindowsx64) or see [Microsoft's installation instructions](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows). If WinGet is blocked, use the MSI through your organization's approved process. |
 | GitHub Copilot CLI **or** Claude Code | Loads the skill and performs the complete assistant review. Install only your chosen assistant using the instructions below. | [Copilot CLI installation](https://docs.github.com/en/copilot/get-started/cli-quickstart) or [Claude Code installation](https://code.claude.com/docs/en/setup). |
+
+If your organization restricts downloads or installations, ask your IT team
+for an approved Azure CLI installation. After installation, reopen PowerShell
+before checking `az version` below.
 
 ### Install your chosen assistant
 
@@ -84,15 +88,15 @@ and Node.js must report version 22 or later.
 If a command is not recognized, reopen PowerShell or ask your IT team to check
 the installation and PATH before continuing.
 
-## 2. Download and extract this repository
+## 2. Get this repository
 
-1. Sign in to GitHub and open the
-   [repository](https://github.com/justinbarry_microsoft/fabric-semantic-model-ai-readiness).
-2. Select **Code → Download ZIP**.
-3. Extract the ZIP. GitHub may add `-main` to the extracted folder's name.
-4. Open the extracted folder and confirm it contains `README.md` and `skills`.
+If you already cloned the repository, use the existing local folder; you do not
+need to download it again. Otherwise, sign in to GitHub, open the
+[repository](https://github.com/jbarry15/fabric-semantic-model-ai-readiness),
+select **Code → Download ZIP**, and extract it. GitHub may add `-main` to the
+folder name. In either case, confirm the folder contains `README.md` and `skills`.
 
-The examples below assume you have moved or renamed that extracted folder to:
+The examples below assume your cloned or extracted folder is at:
 
 ```text
 C:\Projects\fabric-semantic-model-ai-readiness
@@ -103,12 +107,12 @@ do not place customer reports inside this repository.
 
 ## 3. Add the skill to the project
 
-Downloading the repository gives you the skill files, but your assistant will
-not automatically discover them in the `skills` folder. Even after downloading
-the repository, complete this one-time setup for your chosen assistant before
+Cloning or downloading the repository gives you the skill files, but your assistant
+will not automatically discover them in the `skills` folder. Complete this
+one-time setup for your chosen assistant before
 asking it to run the full assessment.
 
-In PowerShell, enter the extracted repository:
+In PowerShell, enter the local repository folder:
 
 ```powershell
 Set-Location "C:\Projects\fabric-semantic-model-ai-readiness"
@@ -155,8 +159,13 @@ for other installation locations.
 
 ## 4. Choose your assessment scope
 
+Choose your scope before running: provide a tenant and approved workspace ID(s).
+For a specific model, provide its ID with one workspace; otherwise, omit model
+IDs to assess all models in the named workspace(s). The report dropdowns filter
+collected results; they do not search or scan additional workspaces.
+
 For your first run, start with one model in an approved test workspace,
-preferably using fictional data. A model ID is optional for broader runs:
+preferably using fictional data:
 
 | Identifier | Required? | Where to obtain it |
 |---|---|---|
@@ -188,7 +197,8 @@ Use the model's actual identifiers, not a report ID or share link.
 
 Before collection, confirm:
 
-- You are authorized to assess every named workspace/model and persist its selected metadata.
+- You are authorized to assess every named workspace/model and persist its selected metadata,
+  including the model's configured-by identity when returned by Power BI.
 - Your account can retrieve each targeted definition. This API requires **read and write
   permission on the semantic model**; Build alone is insufficient, even though
   this assessment makes no model changes.
@@ -255,7 +265,7 @@ assistant and organization settings.
 |---|---|
 | Trust this project | Confirm you opened the intended repository and trust its contents. |
 | Run a command or read/write files | Check that the action relates to the installed skill, required tools or approved report folder. Local report files are expected; changes to Fabric models are not. |
-| Confirm assessment scope and metadata handling | Check the tenant, workspace/model IDs, signed-in identity and output folder. Approval includes storing selected metadata such as DAX and descriptions locally and allowing the chosen AI assistant to process it. |
+| Confirm assessment scope and metadata handling | Check the tenant, workspace/model IDs, signed-in identity and output folder. Approval includes storing selected metadata such as configured-by identities, DAX and descriptions locally and allowing the chosen AI assistant to process it. |
 | Ask for business context | Metric definitions and intended AI use can improve the review. You can say the context is unavailable; the report should explain the limitation instead of inventing an answer. |
 | Request broader access or unexpected changes | Stop and review. A normal assessment does not query business rows, change models, request secrets, install software automatically or discover other workspaces. Admin discovery and governance collection require separate approval. |
 

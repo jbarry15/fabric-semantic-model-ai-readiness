@@ -238,6 +238,37 @@ export async function collectWorkspaceNames(client, workspaceIds) {
   return workspaces;
 }
 
+export async function collectConfiguredBy(client, models) {
+  const results = new Map();
+  for (const model of models.filter(item => item.captureStatus !== 'FAILED')) {
+    const workspaceId = uuid(model.workspaceId, 'Workspace');
+    const modelId = uuid(model.id, 'Model');
+    let result;
+    try {
+      const { data } = await client.request('GET', `${POWERBI}/v1.0/myorg/groups/${workspaceId}/datasets/${modelId}`);
+      if (typeof data?.id !== 'string' || data.id.toLowerCase() !== modelId.toLowerCase()) {
+        throw new CollectionError('Dataset lookup returned a missing or mismatched model ID.');
+      }
+      if (data.configuredBy != null && typeof data.configuredBy !== 'string') {
+        throw new CollectionError('Dataset lookup returned an invalid configuredBy value.');
+      }
+      const value = data.configuredBy?.trim();
+      result = value
+        ? { status: 'captured', value, source: 'Power BI workspace dataset API' }
+        : { status: 'not returned', detail: 'The Power BI workspace dataset API did not return configuredBy.' };
+    } catch (error) {
+      if (!(error instanceof CollectionError)) throw error;
+      result = { status: 'unavailable', detail: `Power BI workspace dataset lookup failed: ${error.message}` };
+    }
+    const adminValue = typeof model.governance?.configuredBy === 'string' ? model.governance.configuredBy.trim() : '';
+    if (result.status !== 'captured' && adminValue) {
+      result = { status: 'captured', value: adminValue, source: 'Power BI admin discovery', detail: result.detail };
+    }
+    results.set(model, result);
+  }
+  return results;
+}
+
 export async function discover(client, workspaceIds, allWorkspaces = false) {
   if (allWorkspaces === Boolean(workspaceIds.length)) throw new CollectionError('Choose workspace IDs OR explicit all-workspaces discovery.');
   let ids = [...new Set(workspaceIds)];

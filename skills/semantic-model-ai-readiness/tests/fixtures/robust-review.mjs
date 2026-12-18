@@ -351,7 +351,12 @@ export function syntheticReview(report) {
         'Unspecified; clarify currency, scope and exclusions.',
         ['Metrics[Revenue USD]', 'Metrics[Net Revenue USD]', 'Metrics[Orders]', 'Metrics[Units]', instructions]),
     ];
-    return { id: model.id, workspaceId: model.workspaceId, areas,
+    const suggestedTestPrompts = [
+      { category: 'common', text: 'What is Revenue USD by product category for [an approved time period]?', evidenceRefs: refs(['Metrics[Revenue USD]', 'Product[Category]']) },
+      { category: 'ambiguous', text: 'How are sales performing?', evidenceRefs: refs(['Metrics[Revenue USD]']) },
+      { category: 'edge', text: 'What is Revenue USD for [a valid product category with no sales in the selected period]?', evidenceRefs: refs(['Metrics[Revenue USD]', 'Product[Category]']) },
+    ];
+    return { id: model.id, workspaceId: model.workspaceId, areas, suggestedTestPrompts,
       questionCoverage: questionCoverage.map(q => ({ ...q, explanation: explanations[q.questionId] })) };
   });
   return {

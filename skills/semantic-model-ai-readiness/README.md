@@ -70,6 +70,9 @@ M365 Copilot and hosts without local script execution are not supported.
 - **Node.js 22 or later** and **Azure CLI** with an approved tenant sign-in.
   No npm dependencies, Python, notebook, Lakehouse, reporting semantic model,
   Fabric App or MCP server is needed.
+  Windows users can use Microsoft's [64-bit MSI download](https://aka.ms/installazurecliwindowsx64)
+  or [installation instructions](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows)
+  if WinGet is blocked; follow your organization's approved installation process.
 - The exact tenant and workspace/model IDs you are authorized to assess.
   Tenant-wide discovery requires separate approval.
 - A new output directory outside source control and synced/public folders.
@@ -87,6 +90,7 @@ it does not register applications, grant consent or sign in automatically.
 |---|---|---|
 | Read workspace names and list semantic models | Viewer workspace role; delegated `Workspace.Read.All` or `Workspace.ReadWrite.All` | Reads only explicitly approved workspaces. |
 | Retrieve a definition | **Read and write** permission on the semantic model; delegated `SemanticModel.ReadWrite.All` or `Item.ReadWrite.All` | Reads metadata only. Build alone is insufficient for this API, even though the assessment never modifies models. |
+| Read configured-by metadata | Power BI `Dataset.Read.All` or `Dataset.ReadWrite.All`; dataset write permission is needed for the full response | Uses the non-admin dataset API for assessed models. The field may be unavailable; it does not establish the accountable business owner. |
 | Use the signed-in identity | API/tenant policy must permit the identity and required Fabric/Power BI resource tokens | Uses the Azure CLI session; arbitrary credential providers and managed-identity deployment are not configured here. |
 | Read encrypted labeled models | Definition retrieval may require rights to remove the label | Records failures; never removes labels. |
 | Use optional admin discovery | Separate administrator/service-principal setup and approval | Not needed for a normal workspace assessment. See Advanced usage below. |
@@ -134,6 +138,18 @@ the model selector, which controls the findings, review and map. Normal scans
 read names for the approved workspaces and show names with their IDs. If a name
 cannot be read, the ID and a warning are shown; model collection can still
 complete. Models without an ID are grouped under Unknown workspace.
+
+For each captured model, the report shows `configuredBy` when returned by the
+Power BI workspace dataset API, or identifies why it is unavailable. The value
+is retained in HTML and JSON; approve its handling and any AI processing before
+collection. Confirm the accountable business owner separately. Optional admin
+discovery can supply the value if the workspace lookup does not.
+
+Under AI readiness review, the report proposes common, ambiguous and edge-case test prompts using available
+model metadata. An assistant review can tailor them to approved business context.
+They are suggestions, not executed tests or verified answers; confirm object
+availability and expected results, then test in the intended AI experience. See
+[Microsoft's guidance on focused business questions](https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-evaluate-data#start-with-focused-business-questions).
 
 Report context uses opt-in report metadata. Repeat `--report-workspace "<workspace-id>"` to search
 specific approved report workspaces. The accelerator lists reports through the
@@ -198,8 +214,8 @@ are documented for maintainers.
 
 ## Privacy and limitations
 
-Raw definitions are processed in memory and are not saved as exports. Selected
-names, descriptions, measure/calculated-column/calculation-item DAX, dynamic
+Raw definitions are processed in memory and are not saved as exports. Returned
+configured-by identities, selected names, descriptions, measure/calculated-column/calculation-item DAX, dynamic
 formats, relationship metadata and returned AI instruction/schema text are saved
 as evidence in HTML/JSON. IDs, paths and governance metadata can also be sensitive.
 Raw definitions, partitions/source connections, M expressions, business rows,
