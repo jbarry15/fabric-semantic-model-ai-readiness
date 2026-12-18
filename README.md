@@ -46,6 +46,17 @@ Use GitHub's **Download raw file** button, then open the downloaded HTML in your
 are available for transparency; you do not need to follow their internal JSON
 contracts or commands when asking the assistant to run an assessment.
 
+Choose your scope before running: provide a tenant and approved workspace ID(s).
+For a specific model, provide its ID with one workspace; otherwise, omit model
+IDs to assess all models in the named workspace(s). The report dropdowns filter
+collected results; they do not search or scan additional workspaces.
+
+For live assessments, install Azure CLI using your organization's approved
+process. On Windows, if WinGet is blocked, use Microsoft's
+[direct 64-bit MSI download](https://aka.ms/installazurecliwindowsx64) or see
+the [installation instructions](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows).
+If downloads or installations are restricted, contact your IT team.
+
 ## Recommended customer pattern
 
 1. **Scope explicitly** - agree on workspace/model, consumption experience and assessment identity; business questions are optional context.
@@ -84,7 +95,16 @@ is deployed. No models are changed and no business-data queries are executed.
 Use the Workspace dropdown to narrow the model dropdown, then select one model.
 Workspace names and IDs are shown when available; IDs are shown with a warning
 when names cannot be retrieved. Models without an ID appear
-under Unknown workspace. The report includes:
+under Unknown workspace.
+
+The report also shows the model's `configuredBy` identity when the scoped Power
+BI dataset API returns it. This identity is saved in the report and may differ
+from the accountable business owner; confirm ownership separately.
+
+Under AI readiness review, suggested test prompts provide model-based starting points to adapt and run in
+the intended AI experience. They are not verified answers or executed tests.
+Define expected results with the model owner and compare them with trusted data.
+See [Microsoft's guidance on focused business questions](https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-evaluate-data#start-with-focused-business-questions).
 
 An optional, separately approved report-metadata collection can search named
 report workspaces without admin APIs. Its evidence is shown under Report
@@ -102,10 +122,22 @@ for permissions and limitations.
 | Additional recommendations | General next steps and other checks to consider, not additional detected issues or completed tests. |
 
 The **How to read this report** tab explains sections and statuses.
-**Open model map in new tab** gives the selected diagram more room without
-opening or modifying the actual model in Fabric. Tables and links support
+**Expand model map** gives the selected diagram more room in the current page;
+**Open model map in new tab** is also available. Neither opens or modifies the
+actual model in Fabric. When Fabric returns a complete saved `diagramLayout.json`,
+the map uses its table positions, scaled to fit the report cards. Otherwise it
+arranges tables automatically, grouping separate relationship networks and
+using cardinality as a layout hint. Lines and cards are drawn by this report,
+not copied from Fabric, so the appearance can differ. Placement does not prove
+fact or dimension roles, and complex diagrams may still have crossing lines.
+Tables and links support
 keyboard selection, pan/zoom and existing-issue highlighting. Relationship
 settings are not proof of key uniqueness, data quality or tested query behavior.
+Relationship columns show their captured data type and visibility; select a
+table to see those details for its other columns. A hidden column or table is
+not a security boundary. Disconnected cards identify calculation groups and
+possible measures tables; a measures-table label is a hint, not a confirmed
+table type. Calculation groups are excluded from the disconnected-table check.
 Select an evidence ID in a recommendation to open the corresponding captured
 model detail beneath the diagram.
 Printing fits the selected model's map and restores the on-screen view afterward.
@@ -122,9 +154,9 @@ The report remains one self-contained offline HTML file.
 | SM-AI-203 | Hidden objects explicitly marked Visible in a recognized AI schema; not run if the schema is unavailable or unreadable. |
 | SM-AI-206 | Descriptions over 200 characters needing review of their opening context. |
 | SM-AI-301 | Explicit measure count; business KPI coverage remains unverified. |
-| SM-AI-307 | Numeric identifier-like columns with aggregating/default summarization. |
+| SM-AI-307 | Numeric identifier-like columns with aggregating/default summarization; review whether not summarizing or an intentional count is appropriate. |
 | SM-AI-308 | Missing calculation-group column descriptions; item-usage meaning remains unverified. |
-| SM-AI-701 | Visible tables without relationship endpoints; intentional disconnected tables are possible. |
+| SM-AI-701 | Visible tables without relationship endpoints, excluding calculation groups; other intentionally disconnected tables are possible. |
 | SM-AI-702 | Empty hierarchies or levels referencing absent columns; not a logical hierarchy assessment. |
 | SM-AI-703 | Visible data columns without declared data types; not proof of correct/incorrect source data. |
 | SM-AI-704 | Descriptions exactly repeating the object name (case-insensitive). |

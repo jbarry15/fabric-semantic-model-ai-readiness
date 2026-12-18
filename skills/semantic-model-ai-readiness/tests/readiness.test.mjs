@@ -16,7 +16,7 @@ import { attachReview } from '../scripts/lib/review.mjs';
 import { main as reviewMain } from '../scripts/review.mjs';
 import { escapeHtml, render, writeOutputs } from '../scripts/lib/report.mjs';
 import { renderModelMap } from '../scripts/lib/model-map.mjs';
-import { ApiClient, CollectionError, azureTokenProvider, collectWorkspaces, collectWorkspaceNames, discover, retryDelay, uuid } from '../scripts/lib/collect.mjs';
+import { ApiClient, CollectionError, azureTokenProvider, collectWorkspaces, collectWorkspaceNames, collectConfiguredBy, discover, retryDelay, uuid } from '../scripts/lib/collect.mjs';
 import { collectReportMetadata, extractReportMetadata } from '../scripts/lib/report-metadata.mjs';
 import { robustScenarios } from './fixtures/robust-models.mjs';
 import { syntheticReview } from './fixtures/robust-review.mjs';
@@ -180,7 +180,7 @@ test('service-desk scenario renders all friendly question states with a complete
   assert.ok(!html.includes('Questions the model should answer'));
   assert.equal((html.match(/class="coverage business-question"/g) ?? []).length, 0);
   assert.equal((html.match(/class="review-scope"/g) ?? []).length, 3);
-  assert.equal((html.match(/class="question-chevron review-chevron" aria-hidden="true"><img /g) ?? []).length, 4);
+  assert.equal((html.match(/class="question-chevron review-chevron" aria-hidden="true"><img /g) ?? []).length, 5);
   assert.ok(!html.includes('class="coverage category-coverage"'));
   assert.ok(!html.includes('class="question-chevron" aria-hidden="true">+'));
   assert.ok(html.includes('<div class="subsection-head"><h3 tabindex="-1">AI readiness review</h3></div>'));
@@ -855,7 +855,7 @@ test('HTML is standalone, escapes metadata and makes no network requests', () =>
   assert.ok(!html.includes('<img src=x'));
   assert.ok(!/<script[^>]+src=|<link\b|\bfetch\(|XMLHttpRequest/.test(html));
   const images = [...html.matchAll(/<img\b[^>]*>/g)].map(match => match[0]);
-  assert.equal(images.length, 6 + report.models[0].findings.length);
+  assert.equal(images.length, 7 + report.models[0].findings.length);
   assert.equal((html.match(/class="chevron" aria-hidden="true"><img/g) ?? []).length, report.models[0].findings.length);
   for (const image of images.slice(2)) assert.match(image, /alt=""/);
   assert.match(images[0], /class="fabric-logo"/);
@@ -944,6 +944,9 @@ test('dashboard cards have accessible expandable evidence, unique targets and mo
   assert.ok(html.includes('href="?map=0"'));
   assert.ok(html.includes('href="?map=1"'));
   assert.ok(html.includes('Open model map in new tab'));
+  assert.ok(html.includes('If Fabric returns a usable saved diagram with positions for every table, the map follows those positions.'));
+  assert.ok(html.includes('Otherwise, the report arranges tables automatically, which may look different from Fabric.'));
+  assert.ok(!html.includes('The layout places the most-connected table near the center'));
   assert.ok(html.includes('for="model">Semantic model'));
   assert.ok(!html.includes('Model inventory'));
   assert.ok(!html.includes('run-inventory'));
@@ -1220,7 +1223,7 @@ test('model maps preserve relationships, unknown settings and disconnected table
   assert.equal((html.match(/class="map-edge"/g) ?? []).length, 3);
   assert.match(html, /aria-label="Table: Orders"[\s\S]*?1 column · 1 measure/);
   assert.match(html, /aria-label="Table: Orders"[\s\S]*?Opened[\s\S]*?Closed/);
-  assert.match(html, /data-field-kind="column"[^>]*><title>Opened \(relationship column\)<\/title>/);
+  assert.match(html, /data-field-kind="column"[^>]*><title>Opened \(relationship column; Type not returned · visibility not returned\)<\/title>/);
   assert.match(html, /data-field-kind="measure"[^>]*><title>Revenue \(measure\)<\/title>/);
   assert.equal((html.match(/data-field-kind="measure"/g) ?? []).length, 1);
   assert.ok(html.includes('Cards show relationship columns and up to three measures.'));
@@ -1253,6 +1256,264 @@ test('model maps preserve relationships, unknown settings and disconnected table
   assert.equal((expanded.match(/data-field-kind="measure"/g) ?? []).length, 3);
   assert.ok(expanded.includes('More fields in table details'));
   assert.ok(expanded.includes('<strong>Orders[Margin]</strong>'));
+});
+
+test('model maps show column types and effective visibility on cards and in table details', () => {
+  const definition = { model: {
+    tables: [
+      { name: 'Sales', columns: [
+        { name: 'VisibleKey', dataType: 'int64' },
+        { name: 'HiddenKey', dataType: 'string', isHidden: true },
+        { name: 'MissingType' },
+        { name: 'Other', dataType: '<unsafe>' },
+      ] },
+      { name: 'Lookup', isHidden: true, columns: [{ name: 'Key', dataType: 'string' }] },
+    ],
+    relationships: ['VisibleKey', 'HiddenKey', 'MissingType'].map(name => ({
+      name, fromTable: 'Sales', fromColumn: name, toTable: 'Lookup', toColumn: 'Key',
+    })),
+  } };
+  const evaluated = assess(normalizeModel({ 'model.bim': JSON.stringify(definition) }));
+  const html = renderModelMap(evaluated, 0);
+  assert.match(html, /<title>VisibleKey \(relationship column; int64 · visible\)<\/title>/);
+  assert.match(html, /<title>HiddenKey \(relationship column; string · hidden\)<\/title>/);
+  assert.match(html, /<title>MissingType \(relationship column; Type not returned · visible\)<\/title>/);
+  assert.match(html, /<title>Key \(relationship column; string · hidden\)<\/title>/);
+  assert.match(html, /class="map-key-label" x="14" y="10" clip-path="url\(#map-0-column-clip\)">VisibleKey<\/text><text class="map-column-status" x="236" y="10" text-anchor="end" clip-path="url\(#map-0-status-clip\)">int64 · visible<\/text>/);
+  assert.match(html, /class="map-column-status"[^>]*>type \? · visible<\/text>/);
+  assert.match(html, /<strong>Sales\[Other\]<\/strong><small>[^<]* · column · &lt;unsafe&gt; · visible<\/small>/);
+  assert.doesNotMatch(html, /<unsafe>/);
+  assert.ok(html.includes('Hidden means the column or its table is hidden; it does not restrict access.'));
+});
+
+test('model maps use complete saved diagram positions returned with the model definition', () => {
+  const definitionModel = { model: {
+    tables: [
+      { name: 'Sales', lineageTag: 'sales-tag', columns: [{ name: 'Key', dataType: 'int64' }] },
+      { name: 'Inventory', columns: [{ name: 'Key', dataType: 'int64' }] },
+      { name: 'Date', columns: [{ name: 'Key', dataType: 'int64' }] },
+      { name: 'Unlinked', columns: [] },
+    ],
+    relationships: ['Sales', 'Inventory'].map(fromTable => ({
+      name: `${fromTable} date`, fromTable, fromColumn: 'Key', toTable: 'Date', toColumn: 'Key',
+    })),
+  } };
+  const diagram = { defaultDiagram: '<All tables>', diagrams: [
+    { name: 'Incomplete', nodes: [{ nodeIndex: 'Sales', location: { x: 0, y: 0 } }] },
+    { name: '<All tables>', nodes: [
+      { nodeIndex: 'old name', nodeLineageTag: 'sales-tag', location: { x: 0, y: 400 } },
+      { nodeIndex: 'Inventory', location: { x: 400, y: 400 } },
+      { nodeIndex: 'Date', location: { x: 200, y: 0 } },
+      { nodeIndex: 'Unlinked', location: { x: 800, y: 0 } },
+    ] },
+  ] };
+  const parts = decodeParts(definition({
+    'model.bim': JSON.stringify(definitionModel), 'diagramLayout.json': JSON.stringify(diagram),
+  }));
+  const evaluated = assess(normalizeModel(parts));
+  assert.equal(evaluated.modelMapLayout.status, 'captured');
+  const html = renderModelMap(evaluated, 0);
+  const position = name => {
+    const [, x, y] = html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\(([\\d.]+) ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}`));
+    return { x: Number(x), y: Number(y) };
+  };
+  assert.ok(position('Date').y < position('Sales').y);
+  assert.equal(position('Sales').y, position('Inventory').y);
+  assert.ok(position('Sales').x < position('Date').x && position('Date').x < position('Inventory').x);
+  assert.equal(position('Unlinked').y, position('Date').y);
+  assert.ok(html.includes('saved model diagram “&lt;All tables&gt;”'));
+  assert.ok(!html.includes('Tables without relationship links'));
+});
+
+test('live collection retains a returned saved diagram for assessment and rendering', async () => {
+  const source = baseModel();
+  const saved = { diagrams: [{ name: 'All tables', nodes: [{ nodeIndex: 'Sales', location: { x: 25, y: 40 } }] }] };
+  const client = api(async url => {
+    if (url.includes('getDefinition')) return response(definition({
+      'model.bim': JSON.stringify(source), 'diagramLayout.json': JSON.stringify(saved),
+    }));
+    if (url.endsWith('/semanticModels')) return response({ value: [{ id: M, displayName: 'Sales' }] });
+    throw new Error(`Unexpected request ${url}`);
+  });
+  const collection = await collectWorkspaces(client, [W]);
+  assert.equal(collection.errors.length, 0);
+  const evaluated = assess(collection.models[0]);
+  assert.equal(evaluated.modelMapLayout.status, 'captured');
+  assert.match(renderModelMap(evaluated, 0), /Table positions use the saved model diagram/);
+});
+
+test('missing, incomplete or unsafe saved diagram positions use an explained automatic layout', () => {
+  const inputs = [
+    undefined, '{',
+    JSON.stringify({ diagrams: [{ name: 'partial', nodes: [] }] }),
+    JSON.stringify({ diagrams: [{ name: 'overlapping', nodes: [
+      { nodeIndex: 'Sales', location: { x: 0, y: 0 } },
+      { nodeIndex: 'Date', location: { x: 0, y: 0 } },
+    ] }] }),
+  ];
+  const base = { model: { tables: [{ name: 'Sales', columns: [] }, { name: 'Date', columns: [] }] } };
+  for (const layout of inputs) {
+    const parts = { 'model.bim': JSON.stringify(base) };
+    if (layout !== undefined) parts['diagramLayout.json'] = layout;
+    const evaluated = assess(normalizeModel(parts));
+    assert.equal(evaluated.modelMapLayout.status, 'unavailable');
+    assert.match(renderModelMap(evaluated, 0), /Table positions were arranged automatically/);
+  }
+  const close = assess(normalizeModel({
+    'model.bim': JSON.stringify(base),
+    'diagramLayout.json': JSON.stringify({ diagrams: [{ name: 'close', nodes: [
+      { nodeIndex: 'Sales', location: { x: 0, y: 0 } },
+      { nodeIndex: 'Date', location: { x: 0.00001, y: 0.00001 } },
+    ] }] }),
+  }));
+  assert.equal(close.modelMapLayout.status, 'captured');
+  assert.match(renderModelMap(close, 0), /saved diagram positions could not be displayed safely/);
+});
+
+test('model maps distribute a large star around its most-connected table without overlapping cards', () => {
+  const reviewEvidence = [{ ref: 'E1', kind: 'table', name: 'Sales', metadata: {} }];
+  for (let i = 0; i < 30; i++) {
+    reviewEvidence.push({ ref: `T${i}`, kind: 'table', name: `Dimension ${i}`, metadata: {} });
+    reviewEvidence.push({ ref: `R${i}`, kind: 'relationship', name: `Relationship ${i}`, metadata: {
+      fromTable: 'Sales', fromColumn: `Key ${i}`, toTable: `Dimension ${i}`, toColumn: 'Key',
+    } });
+  }
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const cards = [...html.matchAll(/<g class="map-table[^"]*" transform="translate\(([\d.]+) ([\d.]+)\)"[^>]*aria-label="Table: ([^"]+)"[\s\S]*?<rect class="map-card" width="260" height="(\d+)"/g)]
+    .map(([, x, y, name, height]) => ({ x: Number(x), y: Number(y), name, height: Number(height) }));
+  assert.equal(cards.length, 31);
+  const hub = cards.find(card => card.name === 'Sales');
+  assert.equal(cards.filter(card => card.x < hub.x).length, 15);
+  assert.equal(cards.filter(card => card.x > hub.x).length, 15);
+  assert.equal(new Set(cards.filter(card => card.x < hub.x).map(card => card.x)).size, 1);
+  assert.equal(new Set(cards.filter(card => card.x > hub.x).map(card => card.x)).size, 1);
+  for (const [index, a] of cards.entries()) for (const b of cards.slice(index + 1)) {
+    assert.ok(a.x + 260 <= b.x || b.x + 260 <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+      `${a.name} overlaps ${b.name}`);
+  }
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, 30);
+  assert.ok(Number(html.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)[1]) < 3000);
+});
+
+test('model maps position multiple connected hubs with their shared and separate neighbors', () => {
+  const names = ['Sales', 'Orders', 'Sales A', 'Sales B', 'Orders A', 'Orders B', 'Shared', 'Unlinked'];
+  const reviewEvidence = names.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [
+    ['Sales', 'Sales A'], ['Sales', 'Sales B'], ['Sales', 'Shared'],
+    ['Orders', 'Orders A'], ['Orders', 'Orders B'], ['Orders', 'Shared'],
+    ['Sales', 'Orders'],
+  ];
+  for (const [i, [from, to]] of pairs.entries()) reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from} to ${to}`, metadata: {
+      fromTable: from, fromColumn: `Key ${i}`, fromCardinality: 'many',
+      toTable: to, toColumn: 'Key', toCardinality: 'one',
+    },
+  });
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const cards = [...html.matchAll(/<g class="map-table[^"]*" transform="translate\(([\d.]+) ([\d.]+)\)"[^>]*aria-label="Table: ([^"]+)"[\s\S]*?<rect class="map-card" width="260" height="(\d+)"/g)]
+    .map(([, x, y, name, height]) => ({ x: Number(x), y: Number(y), name, height: Number(height) }));
+  const card = name => cards.find(item => item.name === name);
+  assert.equal(cards.length, names.length);
+  assert.equal(card('Sales').y, card('Orders').y);
+  for (const name of ['Sales A', 'Sales B', 'Orders A', 'Orders B', 'Shared']) {
+    assert.ok(card(name).y + card(name).height < card('Sales').y);
+  }
+  assert.ok(card('Unlinked').y > Math.max(...cards.filter(item => item.name !== 'Unlinked').map(item => item.y + item.height)));
+  for (const [index, a] of cards.entries()) for (const b of cards.slice(index + 1)) {
+    assert.ok(a.x + 260 <= b.x || b.x + 260 <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+      `${a.name} overlaps ${b.name}`);
+  }
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
+  assert.match(html, /aria-label="Relationship: Sales to Orders"[\s\S]*?<path d="[^"]+ V[^"]+ H[^"]+ V[^"]+"/);
+});
+
+test('multiple hubs can be arranged when relationship cardinalities are unavailable', () => {
+  const tables = ['A', 'B', 'A1', 'A2', 'B1', 'B2', 'Shared'];
+  const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [['A', 'A1'], ['A', 'A2'], ['A', 'Shared'], ['B', 'B1'], ['B', 'B2'], ['B', 'Shared']];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const y = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\([\\d.]+ ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.equal(y('A'), y('B'));
+  assert.ok(y('Shared') < y('A'));
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
+});
+
+test('star layouts recognize two many-side tables with two dimensions each', () => {
+  const tables = ['Sales', 'Orders', 'Sales dimension', 'Orders dimension', 'Shared date'];
+  const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const relationships = [
+    { fromTable: 'Sales', toTable: 'Sales dimension', fromCardinality: 'many', toCardinality: 'one' },
+    { fromTable: 'Sales', toTable: 'Shared date', fromCardinality: 'many', toCardinality: 'one' },
+    { fromTable: 'Orders dimension', toTable: 'Orders', fromCardinality: 'one', toCardinality: 'many' },
+    { fromTable: 'Shared date', toTable: 'Orders', fromCardinality: 'one', toCardinality: 'many' },
+  ];
+  relationships.forEach((metadata, i) => reviewEvidence.push({ ref: `R${i}`, kind: 'relationship', name: `R${i}`, metadata }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const y = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\([\\d.]+ ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.equal(y('Sales'), y('Orders'));
+  assert.equal(y('Sales dimension'), y('Orders dimension'));
+  assert.equal(y('Shared date'), y('Sales dimension'));
+  assert.ok(y('Shared date') < y('Sales'));
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, relationships.length);
+});
+
+test('model maps keep independent star schemas together in the same model', () => {
+  const tables = ['Sales', 'Orders', 'Sales date', 'Sales product', 'Orders date', 'Orders supplier'];
+  const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [['Sales', 'Sales date'], ['Sales', 'Sales product'], ['Orders', 'Orders date'], ['Orders', 'Orders supplier']];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to, fromCardinality: 'many', toCardinality: 'one' },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const y = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\([\\d.]+ ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.ok(y('Sales date') < y('Sales') && y('Sales') < y('Orders date') && y('Orders date') < y('Orders'));
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
+});
+
+test('model maps keep shared stars together when a separate star is also present', () => {
+  const tables = ['Sales', 'Inventory', 'Orders', 'Sales only', 'Shared date', 'Orders only', 'Inventory date', 'Inventory product'];
+  const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [
+    ['Sales', 'Sales only'], ['Sales', 'Shared date'], ['Orders', 'Orders only'], ['Orders', 'Shared date'],
+    ['Inventory', 'Inventory date'], ['Inventory', 'Inventory product'],
+  ];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to, fromCardinality: 'many', toCardinality: 'one' },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const y = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\([\\d.]+ ([\\d.]+)\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.equal(y('Sales'), y('Orders'));
+  assert.equal(y('Shared date'), y('Sales only'));
+  assert.ok(y('Shared date') < y('Sales') && y('Sales') < y('Inventory date') && y('Inventory date') < y('Inventory'));
+});
+
+test('model maps preserve three hubs and route same-column relationships outside cards', () => {
+  const tables = ['A', 'B', 'C', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'Shared'];
+  const reviewEvidence = tables.map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  const pairs = [['A', 'A1'], ['A', 'A2'], ['A', 'Shared'], ['B', 'B1'], ['B', 'B2'], ['B', 'Shared'],
+    ['C', 'C1'], ['C', 'C2'], ['C', 'Shared']];
+  pairs.forEach(([from, to], i) => reviewEvidence.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`,
+    metadata: { fromTable: from, toTable: to, fromCardinality: 'many', toCardinality: 'one' },
+  }));
+  const html = renderModelMap({ reviewEvidence, findings: [] }, 0);
+  const x = name => Number(html.match(new RegExp(`<g class="map-table[^"]*" transform="translate\\(([\\d.]+) [\\d.]+\\)"[^>]*aria-label="Table: ${name}"`))[1]);
+  assert.ok(x('A') < x('B') && x('B') < x('C'));
+  assert.equal((html.match(/class="map-edge"/g) ?? []).length, pairs.length);
+  assert.match(html, /aria-label="Relationship: A-Shared"[\s\S]*?<path d="[^"]+ V[^"]+ H[^"]+ V[^"]+"/);
+
+  const chain = ['O', 'X', 'Z', 'Y'].map((name, i) => ({ ref: `T${i}`, kind: 'table', name, metadata: {} }));
+  [['O', 'X'], ['O', 'Z'], ['X', 'Y']].forEach(([from, to], i) => chain.push({
+    ref: `R${i}`, kind: 'relationship', name: `${from}-${to}`, metadata: { fromTable: from, toTable: to },
+  }));
+  const chainHtml = renderModelMap({ reviewEvidence: chain, findings: [] }, 0);
+  assert.match(chainHtml, /aria-label="Relationship: X-Y"[\s\S]*?<path d="M305 [\d.]+ C330 [\d.]+ 330 [\d.]+ 305 [\d.]+"/);
 });
 
 test('model maps link directly named checks and cited recommendations without marking unrelated objects', () => {
@@ -1437,6 +1698,66 @@ test('broader structural checks report exact evidence without claiming model sui
   for (const finding of assessed.findings) assert.match(finding.source, /^https:\/\/learn\.microsoft\.com\//);
 });
 
+test('disconnected calculation groups do not create relationship findings', () => {
+  const m = model();
+  m.model.tables.push({ name: 'Date', columns: [{ name: 'DateKey' }] });
+  m.model.relationships = [{ name: 'Sales Date', fromTable: 'Sales', toTable: 'Date' }];
+  m.model.tables.push({ name: 'Time intelligence', calculationGroup: { calculationItems: [] }, columns: [] });
+  let finding = result(assess(m), '701');
+  assert.equal(finding.result, 'no issue detected');
+  assert.deepEqual(finding.objects, []);
+  assert.match(finding.evidence, /Calculation groups are excluded/);
+  m.model.tables.push({ name: 'Targets', columns: [] });
+  finding = result(assess(m), '701');
+  assert.equal(finding.result, 'issue detected');
+  assert.deepEqual(finding.objects.map(item => item.name), ['Targets']);
+  m.model.tables = [m.model.tables[0], m.model.tables[2]];
+  m.model.relationships = [];
+  assert.equal(result(assess(m), '701').result, 'not applicable');
+});
+
+test('disconnected map cards distinguish calculation groups and possible measures tables', () => {
+  const m = model();
+  m.model.tables.push(
+    { name: 'Time intelligence', calculationGroup: { calculationItems: [] }, columns: [] },
+    { name: 'Metrics', columns: [{ name: 'Placeholder', isHidden: true }], measures: [{ name: 'Total', expression: '1' }] },
+    { name: 'Targets', columns: [{ name: 'Target' }] },
+    { name: 'Mixed', columns: [{ name: 'Value' }], measures: [{ name: 'Total', expression: '1' }] },
+    { name: 'Hidden data', isHidden: true, columns: [{ name: 'Value' }], measures: [{ name: 'Total', expression: '1' }] },
+  );
+  const assessed = assess(m);
+  assert.ok(!result(assessed, '701').objects.some(item => item.name === 'Time intelligence'));
+  const html = renderModelMap(assessed, 0);
+  const card = name => html.match(new RegExp(`<g class="map-table[^"]*"[^>]*aria-label="Table: ${name}[^"]*"[^>]*>[\\s\\S]*?<\\/g>(?=\\s*<g class="map-table|<\\/svg>)`))?.[0];
+  assert.match(card('Time intelligence'), /aria-description="Calculation group"/);
+  assert.match(card('Metrics'), /aria-description="Possible measures table"/);
+  assert.match(card('Targets'), /aria-description="Table"/);
+  assert.match(card('Mixed'), /aria-description="Table"/);
+  assert.match(card('Hidden data'), /aria-description="Table"/);
+  const groupRef = assessed.reviewEvidence.find(item => item.kind === 'table' && item.name === 'Time intelligence').ref;
+  const groupDetails = html.match(new RegExp(`<section id="map-0-${groupRef}"[^>]*>[\\s\\S]*?<\\/section>`))[0];
+  assert.match(groupDetails, /finding-0-SM-AI-308/);
+  assert.doesNotMatch(groupDetails, /finding-0-SM-AI-701/);
+  assert.ok(html.includes('excluded from the disconnected-table check'));
+  assert.ok(html.includes('A review badge on a calculation group can refer to another check or recommendation.'));
+  assert.match(renderModelMap({ reviewEvidence: [{ ref: 'E1', kind: 'table', name: 'Legacy', metadata: {} }], findings: [] }, 0),
+    /aria-description="Table \(type not captured\)"/);
+});
+
+test('identifier summarization guidance does not imply IDs must be summed', () => {
+  const m = model();
+  m.model.tables[0].columns = [
+    { name: 'CustomerKey', dataType: 'int64', summarizeBy: 'sum' },
+    { name: 'ProductKey', dataType: 'int64', summarizeBy: 'none' },
+    { name: 'OrderKey', dataType: 'int64', summarizeBy: 'count' },
+  ];
+  const finding = result(assess(m), '307');
+  assert.deepEqual(finding.objects.map(item => item.name), ['Sales[CustomerKey]', 'Sales[OrderKey]']);
+  assert.match(finding.title, /set to summarize/);
+  assert.match(finding.recommendation, /Don't summarize/);
+  assert.match(finding.recommendation, /counting may be intentional/i);
+});
+
 test('guidance covers all eight areas but never marks collection as contextual review', async () => {
   const m = normalizeModel(await fixtureParts(), { id: M, workspaceId: W, source: 'mock Fabric definition' });
   const assessed = assess(m);
@@ -1493,6 +1814,86 @@ const draftReview = report => ({
       })),
     })),
   })),
+});
+
+test('model-specific test prompts use visible metadata and stay unverified', () => {
+  const first = model();
+  first.model.tables[0].columns.push({ name: 'Secret', isHidden: true }, { name: 'CustomerKey', isKey: true });
+  first.model.tables[0].measures.unshift({ name: 'Hidden KPI', isHidden: true });
+  const result = assess(first);
+  assert.deepEqual(result.suggestedTestPrompts.map(item => item.category), ['common', 'common', 'ambiguous', 'edge']);
+  const text = JSON.stringify(result.suggestedTestPrompts);
+  assert.match(text, /Sales\[Total\]/);
+  assert.match(text, /Sales\[Amount\]/);
+  assert.doesNotMatch(text, /Secret|CustomerKey|Hidden KPI/);
+  assert.ok(result.suggestedTestPrompts.every(prompt =>
+    prompt.evidenceRefs.every(ref => result.reviewEvidence.some(item => item.ref === ref))));
+  const hidden = model();
+  hidden.model.tables[0].isHidden = true;
+  assert.deepEqual(assess(hidden).suggestedTestPrompts, []);
+  const noMeasures = model();
+  noMeasures.model.tables[0].measures = [];
+  assert.match(assess(noMeasures).suggestedTestPrompts[0].text, /available values/);
+});
+
+test('contextual test prompts are evidence-linked, model-scoped, escaped and optional', () => {
+  const report = reviewReport();
+  report.context.businessContext = 'The owner asked about approved revenue.';
+  const draft = draftReview(report);
+  const ref = report.models[0].reviewEvidence.find(item => item.kind === 'measure').ref;
+  draft.models[0].suggestedTestPrompts = [
+    { category: 'common', text: 'Show <approved revenue>.', evidenceRefs: [ref, 'context'] },
+    { category: 'ambiguous', text: 'How is revenue?', evidenceRefs: [ref] },
+    { category: 'edge', text: 'What if no data matches?', evidenceRefs: [ref] },
+  ];
+  const reviewed = attachReview(report, draft);
+  const html = render(reviewed);
+  assert.match(html, /<details class="coverage business-question test-prompts"><summary><span class="result-dot neutral" aria-hidden="true"><\/span><span class="question-title review-title">Suggested test prompts<\/span><span class="badge neutral">3 suggestions<\/span>/);
+  assert.match(html, /3 suggestions<\/span><span class="question-chevron review-chevron" aria-hidden="true"><img src="data:image\/png;base64,[A-Za-z0-9+/=]+" alt="" width="18" height="18"><\/span><\/summary>/);
+  assert.match(html, /Show &lt;approved revenue&gt;\./);
+  assert.match(html, /Common questions/);
+  assert.match(html, /Ambiguous questions/);
+  assert.match(html, /Edge cases/);
+  assert.match(html, /These prompts have not been run or verified/);
+  assert.match(html, /copilot-evaluate-data#start-with-focused-business-questions/);
+  const reviewStart = html.indexOf('<div class="subsection" data-summary-target="ai-review">');
+  const promptsStart = html.indexOf('<details class="coverage business-question test-prompts">');
+  const followupsStart = html.indexOf('<div class="subsection" data-summary-target="followups">');
+  assert.ok(reviewStart < html.indexOf('data-category="report-metadata"', reviewStart));
+  assert.ok(html.indexOf('data-category="report-metadata"', reviewStart) < promptsStart);
+  assert.ok(promptsStart < followupsStart);
+  assert.doesNotMatch(html, /Show <approved revenue>/);
+  const withoutCoverage = structuredClone(reviewed);
+  withoutCoverage.models[0].guidanceCoverage = [];
+  const fallbackHtml = render(withoutCoverage);
+  assert.ok(fallbackHtml.includes('AI readiness review recommendations are not available in this report.'));
+  assert.ok(fallbackHtml.indexOf('data-summary-target="ai-review"') < fallbackHtml.indexOf('Suggested test prompts'));
+  for (const change of [
+    prompts => { prompts[0].evidenceRefs = ['E999']; },
+    prompts => { prompts[0].category = 'invented'; },
+    prompts => { prompts[0].text = ''; },
+    prompts => { prompts[0].evidenceRefs = []; },
+  ]) {
+    const invalid = structuredClone(draft);
+    change(invalid.models[0].suggestedTestPrompts);
+    assert.throws(() => attachReview(report, invalid), /Suggested test prompt|suggested test prompt/);
+  }
+  const missingContext = structuredClone(report);
+  missingContext.context = {};
+  assert.throws(() => attachReview(missingContext, draft), /unavailable business context/);
+  const secondModel = structuredClone(report.models[0]);
+  secondModel.id = O;
+  report.models.push(secondModel);
+  draft.models.push(draftReview(report).models[1]);
+  const isolated = attachReview(report, draft);
+  assert.equal(isolated.models[0].contextualReview.suggestedTestPrompts[0].text, 'Show <approved revenue>.');
+  assert.equal(isolated.models[1].contextualReview.suggestedTestPrompts, undefined);
+  report.models.pop();
+  draft.models.pop();
+  delete draft.models[0].suggestedTestPrompts;
+  assert.ok(render(attachReview(report, draft)).includes('Starting-point templates based on visible model metadata.'));
+  draft.models[0].suggestedTestPrompts = [];
+  assert.ok(render(attachReview(report, draft)).includes('No prompts were suggested from the available evidence.'));
 });
 
 test('report explains live and demo sources plainly without repeating object provenance', () => {
@@ -1978,6 +2379,68 @@ test('local input flags are rejected before collection or output creation', asyn
     }
   }
   assert.equal(called, false);
+});
+
+test('configured-by lookup records missing, denied, mismatched and admin fallback results', async () => {
+  const scenarios = [
+    { response: response({ id: M }), expected: 'not returned', detail: /did not return configuredBy/ },
+    { response: response({}, 403), expected: 'unavailable', detail: /HTTP 403/ },
+    { response: response({ id: O, configuredBy: 'wrong@example.invalid' }), expected: 'unavailable', detail: /mismatched model ID/ },
+    { response: response({ id: M, configuredBy: 123 }), expected: 'unavailable', detail: /invalid configuredBy/ },
+  ];
+  for (const scenario of scenarios) {
+    const item = { id: M, workspaceId: W, captureStatus: 'SUCCESS' };
+    const result = (await collectConfiguredBy(api(async () => scenario.response), [item])).get(item);
+    assert.equal(result.status, scenario.expected);
+    assert.match(result.detail, scenario.detail);
+    assert.equal(result.value, undefined);
+  }
+  const item = { id: M, workspaceId: W, captureStatus: 'SUCCESS', governance: { configuredBy: 'admin@example.invalid' } };
+  const fallback = (await collectConfiguredBy(api(async () => response({}, 403)), [item])).get(item);
+  assert.equal(fallback.value, 'admin@example.invalid');
+  assert.equal(fallback.source, 'Power BI admin discovery');
+  assert.match(fallback.detail, /HTTP 403/);
+});
+
+test('scan displays configured-by for selected models using the non-admin dataset API', async t => {
+  const dir = await temp(t), output = path.join(dir, 'report'), calls = [];
+  const client = api(async url => {
+    calls.push(url);
+    if (url.endsWith(`/groups/${W}/datasets/${M}`)) return response({ id: M, configuredBy: 'owner+<test>@example.invalid' });
+    if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Sales workspace' });
+    if (url.includes('getDefinition')) return response(definition(parts()));
+    return response({ value: [{ id: M, displayName: 'Sales' }, { id: O, displayName: 'Other' }] });
+  });
+  assert.equal(await main(['scan', '--tenant', W, '--workspace', W, '--model', M, '--out', output], { client }), 0);
+  const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
+  assert.deepEqual(report.models[0].configuredBy, {
+    status: 'captured', value: 'owner+<test>@example.invalid', source: 'Power BI workspace dataset API',
+  });
+  const html = await readFile(path.join(output, 'index.html'), 'utf8');
+  assert.match(html, /Configured by:<\/strong> owner\+&lt;test&gt;@example\.invalid/);
+  assert.match(html, /Confirm the accountable business owner separately/);
+  assert.ok(!calls.some(url => url.includes('/admin/') || url.includes(`/datasets/${O}`)));
+});
+
+test('scan keeps successful definitions and reports missing configured-by metadata', async t => {
+  const dir = await temp(t);
+  for (const [label, datasetResponse, expected] of [
+    ['missing', response({ id: M }), /did not return configuredBy/],
+    ['denied', response({}, 403), /lookup failed: HTTP 403/],
+  ]) {
+    const output = path.join(dir, label);
+    const client = api(async url => {
+      if (url.endsWith(`/groups/${W}/datasets/${M}`)) return datasetResponse;
+      if (url.endsWith(`/v1/workspaces/${W}`)) return response({ id: W, displayName: 'Sales workspace' });
+      if (url.includes('getDefinition')) return response(definition(parts()));
+      return response({ value: [{ id: M, displayName: 'Sales' }] });
+    });
+    assert.equal(await main(['scan', '--tenant', W, '--workspace', W, '--out', output], { client }), 0);
+    const report = JSON.parse(await readFile(path.join(output, 'assessment.json'), 'utf8'));
+    assert.equal(report.models[0].captureStatus, 'SUCCESS');
+    assert.match(report.models[0].configuredBy.detail, expected);
+    assert.match(await readFile(path.join(output, 'index.html'), 'utf8'), expected);
+  }
 });
 
 test('scan governance enrichment uses live admin APIs only within approved workspaces', async t => {

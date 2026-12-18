@@ -3,6 +3,13 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
 const short = value => value.length > 30 ? `${value.slice(0, 29)}...` : value;
 const cardinality = value => value === 'one' ? '1' : value === 'many' ? '*' : '?';
 const activity = value => value === true ? 'Active' : value === false ? 'Inactive' : 'Activity not returned';
+const columnStatus = field => {
+  const visibility = field?.metadata?.isHidden === true ? 'hidden'
+    : field?.metadata?.isHidden === false ? 'visible' : 'visibility not returned';
+  return `${field?.metadata?.dataType || 'Type not returned'} · ${visibility}`;
+};
+const compactColumnStatus = status => status.replace('Type not returned', 'type ?')
+  .replace('visibility not returned', 'visibility ?');
 
 export function renderModelMap(model, index) {
   const evidence = model.reviewEvidence ?? [];
@@ -34,17 +41,28 @@ export function renderModelMap(model, index) {
   };
   nodes.forEach(n => {
     n.hasReview = linked(n);
+    const tableFields = fields(n);
+    const tableColumns = tableFields.filter(field => field.kind === 'column');
+    n.measures = tableFields.filter(field => field.kind === 'measure');
+    n.disconnectedKind = !disconnected.includes(n) ? null
+      : n.metadata.isCalculationGroup === true ? 'Calculation group'
+        : n.metadata.isCalculationGroup !== false ? 'Table (type not captured)'
+          : n.measures.length && (tableColumns.length === 0 || n.metadata.isHidden === false)
+            && tableColumns.every(column => column.metadata.isHidden === true) ? 'Possible measures table' : 'Table';
+    n.headerOffset = n.disconnectedKind ? 18 : 0;
     n.keys = [...new Set(edges.flatMap(r => [
       r.metadata.fromTable === n.name ? r.metadata.fromColumn : null,
       r.metadata.toTable === n.name ? r.metadata.toColumn : null,
     ]).filter(Boolean))];
-    n.measures = fields(n).filter(field => field.kind === 'measure');
     n.rows = [
-      ...n.keys.slice(0, 6).map(name => ({ kind: 'column', name })),
+      ...n.keys.slice(0, 6).map(name => ({
+        kind: 'column', name, status: columnStatus(evidence.find(field =>
+          field.kind === 'column' && field.name === `${n.name}[${name}]`)),
+      })),
       ...n.measures.slice(0, 3).map(field => ({ kind: 'measure', name: field.name.slice(n.name.length + 1, -1) })),
     ];
     n.moreFields = n.keys.length > 6 || n.measures.length > 3;
-    n.h = 88 + Math.max(1, n.rows.length) * 19 + (n.moreFields ? 16 : 0) + (n.hasReview ? 25 : 0);
+    n.h = 88 + n.headerOffset + Math.max(1, n.rows.length) * 19 + (n.moreFields ? 16 : 0) + (n.hasReview ? 25 : 0);
   });
   const place = (items, columns, startX, startY) => {
     let y = startY;
@@ -55,10 +73,149 @@ export function renderModelMap(model, index) {
     }
     return y;
   };
-  const endRelated = place(related, 1, 45, 70);
-  const endOrigins = place(origins, 2, 490, 70);
-  const disconnectedY = Math.max(endRelated, endOrigins) + 35;
-  place(disconnected, 3, 45, disconnectedY);
+  const connected = nodes.filter(n => origins.includes(n) || related.includes(n));
+  const degrees = new Map(nodes.map(node => [node.name, 0]));
+  const neighbors = new Map(nodes.map(node => [node.name, new Set()]));
+  const manyNeighbors = new Map(nodes.map(node => [node.name, new Set()]));
+  const cardinalityKnown = new Set();
+  for (const edge of edges) {
+    const { fromTable, toTable, fromCardinality, toCardinality } = edge.metadata;
+    for (const name of new Set([fromTable, toTable])) {
+      if (degrees.has(name)) degrees.set(name, degrees.get(name) + 1);
+    }
+    if (!neighbors.has(fromTable) || !neighbors.has(toTable) || fromTable === toTable) continue;
+    neighbors.get(fromTable).add(toTable);
+    neighbors.get(toTable).add(fromTable);
+    if (fromCardinality === 'many' && (!toCardinality || toCardinality === 'one')) manyNeighbors.get(fromTable).add(toTable);
+    if (toCardinality === 'many' && (!fromCardinality || fromCardinality === 'one')) manyNeighbors.get(toTable).add(fromTable);
+    if (fromCardinality) cardinalityKnown.add(fromTable);
+    if (toCardinality) cardinalityKnown.add(toTable);
+  }
+  const degree = node => degrees.get(node.name);
+  const candidates = connected.filter(node => manyNeighbors.get(node.name).size >= 2
+    || (!cardinalityKnown.has(node.name) && neighbors.get(node.name).size >= 3));
+  const connectedByName = new Map(connected.map(node => [node.name, node]));
+  const visited = new Set(), groups = [];
+  for (const node of connected) {
+    if (visited.has(node.name)) continue;
+    const component = [], queue = [node.name];
+    visited.add(node.name);
+    for (let i = 0; i < queue.length; i++) {
+      component.push(connectedByName.get(queue[i]));
+      for (const neighbor of neighbors.get(queue[i])) {
+        if (!visited.has(neighbor)) { visited.add(neighbor); queue.push(neighbor); }
+      }
+    }
+    const available = component.filter(item => candidates.includes(item))
+      .sort((a, b) => neighbors.get(b.name).size - neighbors.get(a.name).size);
+    if (!available.length) available.push(component.reduce((best, item) =>
+      neighbors.get(item.name).size > neighbors.get(best.name).size ? item : best));
+    const ordered = [available.shift()];
+    while (available.length) {
+      const last = ordered[ordered.length - 1];
+      const affinity = item => [...neighbors.get(item.name)].filter(name => neighbors.get(last.name).has(name)).length
+        + Number(neighbors.get(item.name).has(last.name));
+      available.sort((a, b) => affinity(b) - affinity(a) || neighbors.get(b.name).size - neighbors.get(a.name).size);
+      ordered.push(available.shift());
+    }
+    groups.push({ hubs: ordered, members: component });
+  }
+  const hubs = groups.flatMap(group => group.hubs);
+  const columns = nodes.length === 1 ? 1 : 3;
+  const routes = new Map();
+  const saved = model.modelMapLayout;
+  const positions = Array.isArray(saved?.positions) ? saved.positions : [];
+  const byName = new Map(positions.map(position => [position?.name, position]));
+  let scale = 1;
+  let nativeLayout = saved?.status === 'captured' && positions.length === nodes.length && byName.size === nodes.length
+    && nodes.every(node => {
+      const position = byName.get(node.name);
+      return position && [position.x, position.y].every(value =>
+        typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1_000_000);
+    });
+  if (nativeLayout) {
+    for (const [i, a] of nodes.entries()) for (const b of nodes.slice(i + 1)) {
+      const pa = byName.get(a.name), pb = byName.get(b.name);
+      const dx = Math.abs(pa.x - pb.x), dy = Math.abs(pa.y - pb.y);
+      const upper = pa.y <= pb.y ? a : b;
+      scale = Math.max(scale, Math.min(dx ? 295 / dx : Infinity, dy ? (upper.h + 35) / dy : Infinity));
+    }
+    const xs = positions.map(position => position.x), ys = positions.map(position => position.y);
+    nativeLayout = Number.isFinite(scale) && scale <= 20
+      && (Math.max(...xs) - Math.min(...xs)) * scale <= 100_000
+      && (Math.max(...ys) - Math.min(...ys)) * scale <= 100_000;
+  }
+  let endConnected = 70;
+  if (nativeLayout) {
+    const minX = Math.min(...positions.map(position => position.x));
+    const minY = Math.min(...positions.map(position => position.y));
+    nodes.forEach(node => {
+      const position = byName.get(node.name);
+      node.x = 45 + (position.x - minX) * scale;
+      node.y = 70 + (position.y - minY) * scale;
+    });
+    endConnected = Math.max(...nodes.map(node => node.y + node.h)) + 55;
+  } else if (hubs.length > 1) {
+    for (const group of groups) {
+      const upper = group.members.filter(node => !group.hubs.includes(node));
+      const averageHub = node => {
+        const indexes = group.hubs.flatMap((hub, i) => neighbors.get(node.name).has(hub.name) ? [i] : []);
+        return indexes.length ? indexes.reduce((sum, i) => sum + i, 0) / indexes.length : group.hubs.length / 2;
+      };
+      upper.sort((a, b) => averageHub(a) - averageHub(b));
+      const names = new Set(group.members.map(node => node.name));
+      const hubNames = new Set(group.hubs.map(node => node.name));
+      const groupEdges = edges.filter(edge => names.has(edge.metadata.fromTable) && names.has(edge.metadata.toTable));
+      const topEdges = groupEdges.filter(edge => !hubNames.has(edge.metadata.fromTable) && !hubNames.has(edge.metadata.toTable));
+      const bottomEdges = groupEdges.filter(edge => hubNames.has(edge.metadata.fromTable) && hubNames.has(edge.metadata.toTable));
+      const middleEdges = groupEdges.filter(edge => hubNames.has(edge.metadata.fromTable) !== hubNames.has(edge.metadata.toTable));
+      const rowSize = Math.max(upper.length, group.hubs.length);
+      const upperY = endConnected + topEdges.length * 16;
+      const upperHeight = Math.max(0, ...upper.map(node => node.h));
+      const hubY = upperY + upperHeight + 50 + middleEdges.length * 14;
+      const hubHeight = Math.max(...group.hubs.map(node => node.h));
+      const putRow = (items, y) => items.forEach((node, i) => {
+        node.x = 45 + (rowSize - items.length) * 155 + i * 310;
+        node.y = y;
+      });
+      putRow(upper, upperY);
+      putRow(group.hubs, hubY);
+      for (const [i, edge] of topEdges.entries()) routes.set(edge, { position: 'top', y: endConnected - 30 + i * 16, edges: topEdges, hubNames });
+      for (const [i, edge] of middleEdges.entries()) routes.set(edge, { position: 'middle', y: upperY + upperHeight + 25 + i * 14, edges: middleEdges, hubNames });
+      for (const [i, edge] of bottomEdges.entries()) routes.set(edge, { position: 'bottom', y: hubY + hubHeight + 25 + i * 16, edges: bottomEdges, hubNames });
+      endConnected = hubY + hubHeight + 55 + bottomEdges.length * 16;
+    }
+  } else {
+    const hubColumn = Math.floor(columns / 2);
+    const slots = Array.from({ length: columns }, (_, i) => i).filter(i => i !== hubColumn);
+    const hub = connected.reduce((best, node) => !best || degree(node) > degree(best) ? node : best, null);
+    const hubNeighbors = neighbors.get(hub?.name) ?? new Set();
+    const others = connected.filter(node => node !== hub).sort((a, b) =>
+      Number(hubNeighbors.has(b.name)) - Number(hubNeighbors.has(a.name)) || degree(b) - degree(a));
+    for (let i = 0; i < others.length; i += slots.length) {
+      const row = others.slice(i, i + slots.length);
+      row.forEach((node, j) => { node.x = 45 + slots[j] * 310; node.y = endConnected; });
+      endConnected += Math.max(...row.map(node => node.h)) + 25;
+    }
+    if (hub) {
+      hub.x = 45 + hubColumn * 310;
+      hub.y = Math.max(70, 70 + (endConnected - 70 - hub.h) / 2);
+      endConnected = Math.max(endConnected, hub.y + hub.h + 55);
+    }
+  }
+  const corridorEdges = edges.filter(edge => {
+    if (nativeLayout || routes.has(edge)) return false;
+    const from = nodes.find(node => node.name === edge.metadata.fromTable);
+    const to = nodes.find(node => node.name === edge.metadata.toTable);
+    return from && to && Math.abs(from.x - to.x) > 310;
+  });
+  if (corridorEdges.length) {
+    const padding = corridorEdges.length * 16;
+    connected.forEach(node => { node.y += padding; });
+    endConnected += padding;
+  }
+  const disconnectedY = endConnected + 35;
+  if (!nativeLayout) place(disconnected, columns, 45, disconnectedY);
   const width = Math.max(...nodes.map(n => n.x + 260)) + 110;
   const height = Math.max(...nodes.map(n => n.y + n.h)) + 70;
   const prefix = `map-${index}`;
@@ -78,40 +235,78 @@ export function renderModelMap(model, index) {
     const position = candidates.findIndex(candidate => candidate.item === edge);
     return node.y + 40 + position * (node.h - 65) / (candidates.length - 1);
   };
+  const portX = (node, edge, route) => {
+    const candidates = route.edges.filter(item => item.metadata.fromTable === node.name || item.metadata.toTable === node.name)
+      .sort((a, b) => {
+        const peerX = item => {
+          const other = item.metadata.fromTable === node.name ? item.metadata.toTable : item.metadata.fromTable;
+          return nodes.find(n => n.name === other)?.x ?? node.x;
+        };
+        return peerX(a) - peerX(b);
+      });
+    return node.x + 20 + (candidates.indexOf(edge) + 1) * 220 / (candidates.length + 1);
+  };
   const lines = edges.map(r => {
     const m = r.metadata;
     const a = nodes.find(n => n.name === m.toTable);
     const b = nodes.find(n => n.name === m.fromTable);
     if (!a || !b) return '';
-    const left = a.x <= b.x;
-    const x1 = a.x + (left ? 260 : 0), x2 = b.x + (left ? 0 : 260);
-    const y1 = portY(a, b, r), y2 = portY(b, a, r);
-    const d = a === b
-      ? `M${a.x + 260} ${y1} C${a.x + 340} ${y1 - 70} ${a.x + 340} ${y1 + 70} ${a.x + 260} ${y1 + 20}`
-      : `M${x1} ${y1} C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`;
+    const route = routes.get(r);
+    let x1, y1, x2, y2, d, label1x, label1y, label2x, label2y;
+    if (route) {
+      x1 = portX(a, r, route) - (a === b ? 25 : 0);
+      x2 = portX(b, r, route) + (a === b ? 25 : 0);
+      const top1 = route.position === 'top' || (route.position === 'middle' && route.hubNames.has(a.name));
+      const top2 = route.position === 'top' || (route.position === 'middle' && route.hubNames.has(b.name));
+      y1 = a.y + (top1 ? 0 : a.h);
+      y2 = b.y + (top2 ? 0 : b.h);
+      d = `M${x1} ${y1} V${route.y} H${x2} V${y2}`;
+      label1x = x1 + 4; label1y = y1 + (top1 ? -5 : 14);
+      label2x = x2 + 4; label2y = y2 + (top2 ? -5 : 14);
+    } else {
+      const left = a.x <= b.x;
+      const sameColumn = a.x === b.x;
+      x1 = a.x + (left ? 260 : 0); x2 = b.x + (sameColumn || !left ? 260 : 0);
+      y1 = portY(a, b, r); y2 = portY(b, a, r);
+      const corridorIndex = corridorEdges.indexOf(r);
+      const corridor = 30 + corridorIndex * 16;
+      const startLane = x1 + (left ? 25 : -25), endLane = x2 + (left ? -25 : 25);
+      d = a === b
+        ? `M${a.x + 260} ${y1} C${a.x + 300} ${y1 - 70} ${a.x + 300} ${y1 + 70} ${a.x + 260} ${y1 + 20}`
+        : sameColumn
+          ? `M${x1} ${y1} C${x1 + 25} ${y1} ${x2 + 25} ${y2} ${x2} ${y2}`
+        : corridorIndex >= 0
+          ? `M${x1} ${y1} C${startLane} ${y1} ${startLane} ${corridor} ${startLane} ${corridor} L${endLane} ${corridor} C${endLane} ${corridor} ${endLane} ${y2} ${x2} ${y2}`
+        : `M${x1} ${y1} C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`;
+      label1x = x1 + (left ? 10 : -18); label1y = y1 - 8;
+      label2x = x2 + (sameColumn || !left ? 10 : -18); label2y = y2 - 8;
+    }
     const direction = m.crossFilteringBehavior;
     const arrows = direction === 'oneDirection' || direction === 'bothDirections'
       ? `marker-end="url(#${prefix}-arrow)"${direction === 'bothDirections' ? ` marker-start="url(#${prefix}-arrow)"` : ''}` : '';
     const hasReview = linked(r);
-    return `<g class="map-edge${hasReview ? ' map-has-review' : ''}" data-from="${escape(target(b.ref))}" data-to="${escape(target(a.ref))}" ${selectable(r.ref, `Relationship: ${r.name}${hasReview ? '; linked review items' : ''}`)}><title>${escape(r.name)}; ${activity(m.isActive)}; ${escape(direction || 'filter direction not returned')}${hasReview ? '; linked review items' : ''}</title><path d="${d}" fill="none" stroke="transparent" stroke-width="16"/><path class="map-edge-line" d="${d}" fill="none" stroke="#82b8bc" stroke-width="2"${m.isActive === false ? ' stroke-dasharray="7 5"' : ''} ${arrows}/><text x="${x1 + (left ? 10 : -18)}" y="${y1 - 8}">${cardinality(m.toCardinality)}</text><text x="${x2 + (left ? -18 : 10)}" y="${y2 - 8}">${cardinality(m.fromCardinality)}</text></g>`;
+    return `<g class="map-edge${hasReview ? ' map-has-review' : ''}" data-from="${escape(target(b.ref))}" data-to="${escape(target(a.ref))}" ${selectable(r.ref, `Relationship: ${r.name}${hasReview ? '; linked review items' : ''}`)}><title>${escape(r.name)}; ${activity(m.isActive)}; ${escape(direction || 'filter direction not returned')}${hasReview ? '; linked review items' : ''}</title><path d="${d}" fill="none" stroke="transparent" stroke-width="16"/><path class="map-edge-line" d="${d}" fill="none" stroke="#82b8bc" stroke-width="2"${m.isActive === false ? ' stroke-dasharray="7 5"' : ''} ${arrows}/><text x="${label1x}" y="${label1y}">${cardinality(m.toCardinality)}</text><text x="${label2x}" y="${label2y}">${cardinality(m.fromCardinality)}</text></g>`;
   }).join('');
-  const cards = (disconnected.length
+  const cards = (!nativeLayout && disconnected.length
     ? `<text class="map-group-label" x="45" y="${disconnectedY - 16}">Tables without relationship links</text>` : '') + nodes.map(n => {
     const tableFields = fields(n);
     const columnCount = tableFields.filter(f => f.kind === 'column').length;
     const measureCount = tableFields.filter(f => f.kind === 'measure').length;
-    return `<g class="map-table${origins.includes(n) ? ' map-origin' : ''}${n.hasReview ? ' map-has-issue' : ''}" transform="translate(${n.x} ${n.y})" ${selectable(n.ref, `Table: ${n.name}${n.hasReview ? '; linked review items' : ''}`)}><title>${escape(n.name)}${n.hasReview ? '; linked review items' : ''}</title>
+    return `<g class="map-table${origins.includes(n) ? ' map-origin' : ''}${n.hasReview ? ' map-has-issue' : ''}" transform="translate(${n.x} ${n.y})" ${selectable(n.ref, `Table: ${n.name}${n.hasReview ? '; linked review items' : ''}`)}${n.disconnectedKind ? ` aria-description="${escape(n.disconnectedKind)}"` : ''}><title>${escape(n.name)}${n.disconnectedKind ? `; ${escape(n.disconnectedKind)}` : ''}${n.hasReview ? '; linked review items' : ''}</title>
       <rect class="map-card" width="260" height="${n.h}" rx="11"/><rect class="map-card-icon" x="12" y="14" width="24" height="24" rx="6"/><path class="map-icon-grid" d="M18 19h12v12H18z M18 23h12 M18 27h12 M22 23v8 M26 23v8" fill="none"/>
-      <text class="map-table-name" x="44" y="27" clip-path="url(#${prefix}-title-clip)">${escape(short(n.name))}</text><text class="map-table-count" x="44" y="46">${columnCount} column${columnCount === 1 ? '' : 's'} · ${measureCount} measure${measureCount === 1 ? '' : 's'}</text>
-      <rect class="map-card-ref" x="216" y="14" width="32" height="22" rx="6"/><text class="map-ref-label" x="232" y="29" text-anchor="middle">${escape(n.ref)}</text><path class="map-card-divider" d="M12 61H248" fill="none"/>
-      ${n.rows.map((row, i) => `<g class="map-field" data-field-kind="${row.kind}" transform="translate(12 ${74 + i * 19})"><title>${escape(row.name)} (${row.kind === 'column' ? 'relationship column' : 'measure'})</title><path class="map-field-icon map-${row.kind}-icon" d="${row.kind === 'column' ? 'M1 1h9v10H1z M4 1v10 M7 1v10' : 'M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1'}" fill="none"/><text class="map-key-label" x="14" y="10" clip-path="url(#${prefix}-row-clip)">${escape(short(row.name))}</text></g>`).join('') || '<text class="map-key-label map-key-empty" x="12" y="84">No relationship columns or measures shown</text>'}${n.moreFields ? `<text class="map-key-empty" x="12" y="${n.h - 7 - (n.hasReview ? 25 : 0)}">More fields in table details</text>` : ''}${n.hasReview ? `<rect class="map-review-badge" x="12" y="${n.h - 25}" width="80" height="18" rx="5"/><g class="map-review-icon" transform="translate(19 ${n.h - 22})" aria-hidden="true"><path d="M6 1 11 3v3c0 3-2 5-5 6C3 11 1 9 1 6V3z"/><path d="M6 3.5v3.5 M6 9v.1"/></g><text class="map-review-label" x="36" y="${n.h - 12}">Review</text>` : ''}</g>`;
+      <text class="map-table-name" x="44" y="27" clip-path="url(#${prefix}-title-clip)">${escape(short(n.name))}</text>${n.disconnectedKind ? `<text class="map-table-kind" x="44" y="46">${escape(n.disconnectedKind)}</text>` : ''}<text class="map-table-count" x="44" y="${46 + n.headerOffset}">${columnCount} column${columnCount === 1 ? '' : 's'} · ${measureCount} measure${measureCount === 1 ? '' : 's'}</text>
+      <rect class="map-card-ref" x="216" y="14" width="32" height="22" rx="6"/><text class="map-ref-label" x="232" y="29" text-anchor="middle">${escape(n.ref)}</text><path class="map-card-divider" d="M12 ${61 + n.headerOffset}H248" fill="none"/>
+      ${n.rows.map((row, i) => `<g class="map-field" data-field-kind="${row.kind}" transform="translate(12 ${74 + n.headerOffset + i * 19})"><title>${escape(row.name)} (${row.kind === 'column' ? `relationship column; ${row.status}` : 'measure'})</title><path class="map-field-icon map-${row.kind}-icon" d="${row.kind === 'column' ? 'M1 1h9v10H1z M4 1v10 M7 1v10' : 'M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1'}" fill="none"/><text class="map-key-label" x="14" y="10" clip-path="url(#${prefix}-${row.kind === 'column' ? 'column' : 'row'}-clip)">${escape(short(row.name))}</text>${row.kind === 'column' ? `<text class="map-column-status" x="236" y="10" text-anchor="end" clip-path="url(#${prefix}-status-clip)">${escape(compactColumnStatus(row.status))}</text>` : ''}</g>`).join('') || `<text class="map-key-label map-key-empty" x="12" y="${84 + n.headerOffset}">No relationship columns or measures shown</text>`}${n.moreFields ? `<text class="map-key-empty" x="12" y="${n.h - 7 - (n.hasReview ? 25 : 0)}">More fields in table details</text>` : ''}${n.hasReview ? `<rect class="map-review-badge" x="12" y="${n.h - 25}" width="80" height="18" rx="5"/><g class="map-review-icon" transform="translate(19 ${n.h - 22})" aria-hidden="true"><path d="M6 1 11 3v3c0 3-2 5-5 6C3 11 1 9 1 6V3z"/><path d="M6 3.5v3.5 M6 9v.1"/></g><text class="map-review-label" x="36" y="${n.h - 12}">Review</text>` : ''}</g>`;
   }).join('');
   const missing = edges.filter(r => !nodes.some(n => n.name === r.metadata.fromTable) || !nodes.some(n => n.name === r.metadata.toTable));
-  const overview = `<h4>Model shape</h4><p>${nodes.length} tables · ${edges.length} relationships</p><p>Cards show relationship columns and up to three measures. Select a table for all captured fields, or a line for relationship details. Use Tab and Enter to select with the keyboard.</p><h4>Worth a look</h4><p>${edges.filter(r => r.metadata.isActive === false).length} inactive relationships · ${edges.filter(r => r.metadata.crossFilteringBehavior === 'bothDirections').length} two-way filter paths.</p><p>${disconnected.length} tables have no relationship links${disconnected.length ? `: ${disconnected.map(n => escape(n.name)).join(', ')}` : ''}. Disconnected tables and inactive relationships can be intentional.</p>${missing.length ? `<p class="map-warning">${missing.length} relationships cannot be drawn because an endpoint table is missing from the captured information. See relationship details below.</p>` : ''}<p>These are structural observations, not additional review findings. Purple tables are identified from relationship endpoints, not confirmed fact-table roles.</p>`;
-  const detailPanels = nodes.map(n => `<section id="${escape(target(n.ref))}" class="map-selection" hidden><h4>${escape(n.name)}</h4><small>${escape(n.ref)}</small><p>${escape(n.metadata.description || 'No table description supplied.')}</p>${reviewDetails(n)}<h4>Columns and measures</h4>${fields(n).map(f => `<article><strong>${escape(f.name)}</strong><small>${escape(f.ref)} · ${escape(f.kind)}</small><p>${escape(f.metadata.description || 'No description supplied.')}</p>${f.metadata.expression ? `<code>${escape(f.metadata.expression)}</code>` : ''}</article>`).join('')}</section>`).join('') +
+  const layoutNote = nativeLayout
+    ? `Table positions use the saved model diagram${saved.name ? ` “${escape(saved.name)}”` : ''}, scaled to fit the cards.`
+    : `${escape(saved?.status === 'captured' ? 'The saved diagram positions could not be displayed safely.' : saved?.detail || 'No saved diagram layout was available.')} Table positions were arranged automatically.`;
+  const overview = `<h4>Model shape</h4><p>${nodes.length} tables · ${edges.length} relationships</p><p>${layoutNote}</p><p>Cards show relationship columns and up to three measures. Column labels include the captured data type and visibility; ? means not returned. Hidden means the column or its table is hidden; it does not restrict access. Select a table for all captured fields, or a line for relationship details. Use Tab and Enter to select with the keyboard.</p><h4>Worth a look</h4><p>${edges.filter(r => r.metadata.isActive === false).length} inactive relationships · ${edges.filter(r => r.metadata.crossFilteringBehavior === 'bothDirections').length} two-way filter paths.</p><p>${disconnected.length} tables have no relationship links${disconnected.length ? `: ${disconnected.map(n => escape(n.name)).join(', ')}` : ''}. Disconnected tables and inactive relationships can be intentional. Calculation groups commonly have no relationships and are excluded from the disconnected-table check. A review badge on a calculation group can refer to another check or recommendation. A possible measures table has measures and no visible columns; confirm its purpose with the owner.</p>${missing.length ? `<p class="map-warning">${missing.length} relationships cannot be drawn because an endpoint table is missing from the captured information. See relationship details below.</p>` : ''}<p>The layout does not confirm fact or dimension roles. Purple tables are identified from relationship endpoints. These are structural observations, not additional review findings.</p>`;
+  const detailPanels = nodes.map(n => `<section id="${escape(target(n.ref))}" class="map-selection" hidden><h4>${escape(n.name)}</h4><small>${escape(n.ref)}${n.disconnectedKind ? ` · ${escape(n.disconnectedKind)}` : ''}</small><p>${escape(n.metadata.description || 'No table description supplied.')}</p>${reviewDetails(n)}<h4>Columns and measures</h4>${fields(n).map(f => `<article><strong>${escape(f.name)}</strong><small>${escape(f.ref)} · ${escape(f.kind)}${f.kind === 'column' ? ` · ${escape(columnStatus(f))}` : ''}</small><p>${escape(f.metadata.description || 'No description supplied.')}</p>${f.metadata.expression ? `<code>${escape(f.metadata.expression)}</code>` : ''}</article>`).join('')}</section>`).join('') +
     edges.map(r => `<section id="${escape(target(r.ref))}" class="map-selection" hidden><h4>${escape(r.name)}</h4><small>${escape(r.ref)}</small><p>${escape(r.metadata.fromTable)}[${escape(r.metadata.fromColumn)}] (${escape(r.metadata.fromCardinality || 'not returned')})</p><p>${escape(r.metadata.toTable)}[${escape(r.metadata.toColumn)}] (${escape(r.metadata.toCardinality || 'not returned')})</p><p>${activity(r.metadata.isActive)} · ${escape(r.metadata.crossFilteringBehavior || 'Filter direction not returned')}</p>${reviewDetails(r)}<p>For one-direction relationships, filters travel from the To table toward the From table. For two-way relationships, arrows point both ways. Other or unavailable directions have no arrows.</p></section>`).join('');
   return `<div class="model-map">
-    <div class="map-shell"><div class="map-stage"><div class="map-tools" role="group" aria-label="Diagram controls"><button type="button" data-map-action="out" aria-label="Zoom out">−</button><button type="button" data-map-action="in" aria-label="Zoom in">+</button><button type="button" data-map-action="fit">Fit</button><button type="button" data-map-action="highlight" aria-pressed="false">Highlight review issues</button></div><svg class="map-svg" viewBox="0 0 ${width} ${height}" data-map-view="0 0 ${width} ${height}" role="group" aria-label="Model relationship diagram"><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#82b8bc"/></marker><clipPath id="${prefix}-title-clip"><rect x="44" y="8" width="164" height="25"/></clipPath><clipPath id="${prefix}-row-clip"><rect x="14" y="0" width="222" height="14"/></clipPath></defs>${lines}${cards}</svg><div class="map-legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-column-icon" d="M1 1h9v10H1z M4 1v10 M7 1v10" fill="none"/></svg> Relationship column</span><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-measure-icon" d="M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1" fill="none"/></svg> Measure</span><span>Solid: active · Dashed: inactive · Arrows: filter direction · 1 / *: cardinality · ?: not returned</span></div></div><aside class="map-sidebar" aria-label="Selected model details"><div class="map-overview">${overview}</div><div class="map-selection-container" aria-live="polite">${detailPanels}</div><button type="button" data-map-action="back" hidden>Back to model shape</button></aside></div>
+    <div class="map-shell"><div class="map-stage"><div class="map-tools" role="group" aria-label="Diagram controls"><button type="button" data-map-action="out" aria-label="Zoom out">−</button><button type="button" data-map-action="in" aria-label="Zoom in">+</button><button type="button" data-map-action="fit">Fit</button><button type="button" data-map-action="highlight" aria-pressed="false">Highlight review issues</button></div><svg class="map-svg" viewBox="0 0 ${width} ${height}" data-map-view="0 0 ${width} ${height}" role="group" aria-label="Model relationship diagram"><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#82b8bc"/></marker><clipPath id="${prefix}-title-clip"><rect x="44" y="8" width="164" height="25"/></clipPath><clipPath id="${prefix}-row-clip"><rect x="14" y="0" width="222" height="14"/></clipPath><clipPath id="${prefix}-column-clip"><rect x="14" y="0" width="108" height="14"/></clipPath><clipPath id="${prefix}-status-clip"><rect x="126" y="0" width="110" height="14"/></clipPath></defs>${lines}${cards}</svg><div class="map-legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-column-icon" d="M1 1h9v10H1z M4 1v10 M7 1v10" fill="none"/></svg> Relationship column</span><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-measure-icon" d="M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1" fill="none"/></svg> Measure</span><span>Solid: active · Dashed: inactive · Arrows: filter direction · 1 / *: cardinality · ?: not returned</span></div></div><aside class="map-sidebar" aria-label="Selected model details"><div class="map-overview">${overview}</div><div class="map-selection-container" aria-live="polite">${detailPanels}</div><button type="button" data-map-action="back" hidden>Back to model shape</button></aside></div>
     <p class="section-note">Review badges and amber relationship lines indicate directly linked checks or cited recommendations, not new findings. An unmarked item is not a pass. Drag the background to pan; use the zoom buttons or Ctrl + scroll to zoom. This shows configured relationships, not verified key uniqueness, data quality, security or tested answers.</p>
     <details class="coverage map-relationships"><summary>Relationship details <span class="muted">${edges.length} relationships</span></summary><div class="scroll"><table><thead><tr><th>Relationship</th><th>From endpoint</th><th>To endpoint</th><th>Configured behavior</th><th>Evidence</th></tr></thead><tbody>${edges.map(r => `<tr><td>${escape(r.name)}</td><td>${escape(r.metadata.fromTable)}[${escape(r.metadata.fromColumn)}] (${cardinality(r.metadata.fromCardinality)})</td><td>${escape(r.metadata.toTable)}[${escape(r.metadata.toColumn)}] (${cardinality(r.metadata.toCardinality)})</td><td>${activity(r.metadata.isActive)} · ${escape(r.metadata.crossFilteringBehavior || 'Not returned')}</td><td>${escape(r.ref)}</td></tr>`).join('')}</tbody></table></div></details>
   </div>`;
@@ -126,6 +321,7 @@ export const modelMapStyles = `
 .map-svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .map-svg text{fill:#c5d3d9;font:12px "Segoe UI",sans-serif;user-select:none;pointer-events:none}
 .map-svg .map-table-name{font-size:16px;font-weight:700;fill:#e5ecef}
+.map-svg .map-table-kind{font-size:12px;fill:#a7e8d2}
 .map-svg .map-table-count{font-size:12px;fill:#a5b4bc}
 .map-svg .map-group-label{font-size:14px;font-weight:600;fill:#a7e8d2}
 .map-table .map-card{fill:#182d30;stroke:#5f9e8e;stroke-width:1.5}
@@ -136,6 +332,7 @@ export const modelMapStyles = `
 .map-svg .map-ref-label{font-size:10px;font-weight:650;fill:#b8d5cc}
 .map-card-divider{stroke:#ffffff24;stroke-width:1}.map-field-icon{stroke-width:1;stroke-linecap:round;stroke-linejoin:round}.map-column-icon{stroke:#8ad6be}.map-measure-icon{stroke:#c6c6ff}
 .map-svg .map-key-label{fill:#d0e3de}
+.map-svg .map-column-status{fill:#a5b4bc;font-size:10px}
 .map-svg .map-key-empty{fill:#93aaa9;font-size:11px}
 .map-review-badge{fill:#573e19;stroke:#edb75c;stroke-width:1}
 .map-review-icon{fill:none;stroke:#ffe0a6;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
@@ -157,8 +354,12 @@ export const modelMapStyles = `
 .map-sidebar code{display:block;color:#e5ecef;background:#303c45;white-space:pre-wrap}
 .map-sidebar a{color:#8ee9c9}
 .map-warning{border-left:3px solid #edb75c;padding-left:8px}
-.map-launch{display:inline-block;margin:0 0 2px;padding:9px 14px;border:1px solid var(--teal);border-radius:7px;background:var(--teal);color:white;font-size:13px;font-weight:650;text-decoration:none}
-.map-launch:hover{background:#095953}
+.map-launch,.map-expand{display:inline-block;margin:0 6px 2px 0;padding:9px 14px;border:1px solid var(--teal);border-radius:7px;background:var(--teal);color:white;font:inherit;font-size:13px;font-weight:650;text-decoration:none;cursor:pointer}
+.map-launch:hover,.map-expand:hover{background:#095953}
+.map-expanded-open{overflow:hidden}
+.model-structure.map-expanded{position:fixed;inset:0;z-index:1000;overflow:auto;margin:0;border:0;border-radius:0;padding:18px 22px;background:#fff}
+.map-expanded .map-stage{height:calc(100vh - 180px);min-height:360px}
+.map-expanded .map-sidebar{max-height:calc(100vh - 180px)}
 .map-window{display:none}
 .map-only>.layout,.map-only>.topbar,.map-only>.skip-link{display:none!important}
 .map-only{background:#191f26}
@@ -168,7 +369,7 @@ export const modelMapStyles = `
 .map-window-header p{margin:0;color:#b8c5cc;font-size:13px}
 .map-window-header a{color:#8ee9c9;white-space:nowrap}
 .map-only .model-structure{padding:0;margin:0;background:transparent;border:0;box-shadow:none}
-.map-only .model-structure>.subsection-head,.map-only .model-structure>.section-note,.map-only .map-launch{display:none}
+.map-only .model-structure>.subsection-head,.map-only .model-structure>.section-note,.map-only .map-launch,.map-only .map-expand{display:none}
 .map-only .map-shell{margin:0;grid-template-columns:minmax(0,1fr) 340px}
 .map-only .map-stage{height:calc(100vh - 130px);min-height:500px}
 .map-only .map-sidebar{max-height:calc(100vh - 130px)}
@@ -186,8 +387,8 @@ export const modelMapStyles = `
 .map-legend::after{content:"Review badge / amber line: linked review";color:#ffe0a6}
 @media(max-width:900px){.map-only .map-shell{grid-template-columns:1fr}.map-only .map-stage{height:65vh;min-height:400px}.map-only .map-sidebar{max-height:340px}.map-window-header{align-items:flex-start;flex-direction:column}}
 @media(max-width:900px){.map-shell{grid-template-columns:1fr}.map-sidebar{border-left:0;border-top:1px solid #43515a;max-height:340px}.map-stage{height:600px}}
-@media print{.map-launch{display:none}.map-only .map-window{color:#143b36;padding:0}.map-only .map-window-header h1{color:#143b36}.map-only .map-stage{height:auto;min-height:0}}
-@media print{.map-tools,.map-sidebar,.map-legend{display:none!important}.map-shell{display:block;background:white;border-color:#aaa;box-shadow:none}.map-stage{height:auto;background:white}.map-svg{height:auto;max-height:650px}.map-svg text,.map-svg .map-key-label,.map-svg .map-ref-label{fill:#143b36}.map-table .map-card,.map-card-icon,.map-origin .map-card-icon,.map-card-ref{fill:white;stroke:#52636f}.map-icon-grid,.map-origin .map-icon-grid,.map-card-divider,.map-field-icon{stroke:#52636f}.map-edge-line{stroke:#52636f}.map-review-badge{fill:white;stroke:#7a4c00}.map-svg .map-review-label{fill:#7a4c00}.map-svg .map-table-name{fill:#143b36}.map-svg .map-table-count,.map-svg .map-key-empty{fill:#52636f}}
+@media print{.map-launch,.map-expand{display:none}.map-expanded-open{overflow:visible}.model-structure.map-expanded{position:static;overflow:visible;padding:0}.map-expanded .map-stage{height:auto;min-height:0}.map-only .map-window{color:#143b36;padding:0}.map-only .map-window-header h1{color:#143b36}.map-only .map-stage{height:auto;min-height:0}}
+@media print{.map-tools,.map-sidebar,.map-legend{display:none!important}.map-shell{display:block;background:white;border-color:#aaa;box-shadow:none}.map-stage{height:auto;background:white}.map-svg{height:auto;max-height:650px}.map-svg text,.map-svg .map-key-label,.map-svg .map-ref-label{fill:#143b36}.map-table .map-card,.map-card-icon,.map-origin .map-card-icon,.map-card-ref{fill:white;stroke:#52636f}.map-icon-grid,.map-origin .map-icon-grid,.map-card-divider,.map-field-icon{stroke:#52636f}.map-edge-line{stroke:#52636f}.map-review-badge{fill:white;stroke:#7a4c00}.map-svg .map-review-label{fill:#7a4c00}.map-svg .map-table-name{fill:#143b36}.map-svg .map-table-count,.map-svg .map-table-kind,.map-svg .map-key-empty,.map-svg .map-column-status{fill:#52636f}}
 @media print{.map-review-icon{stroke:#7a4c00}}
 @media print{.map-focused .map-table:not(.map-related),.map-focused .map-edge:not(.map-related){opacity:1}}
 `;
@@ -199,6 +400,25 @@ export function initializeModelMaps() {
     url.searchParams.set('map', link.closest('.model-structure').dataset.mapModel);
     url.hash = '';
     link.href = url.href;
+  });
+  document.querySelectorAll('.map-expand').forEach(button => {
+    const section = button.closest('.model-structure');
+    const setExpanded = expanded => {
+      section.classList.toggle('map-expanded', expanded);
+      document.body.classList.toggle('map-expanded-open', expanded);
+      button.setAttribute('aria-pressed', String(expanded));
+      button.textContent = expanded ? 'Close expanded map' : 'Expand model map';
+    };
+    button.addEventListener('click', () => setExpanded(!section.classList.contains('map-expanded')));
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && section.classList.contains('map-expanded')) {
+        setExpanded(false);
+        button.focus();
+      }
+    });
+    section.querySelectorAll('.finding-link').forEach(link => link.addEventListener('click', () => {
+      if (section.classList.contains('map-expanded')) setExpanded(false);
+    }));
   });
   const selectedSection = [...document.querySelectorAll('.model-section')].find(section => section.dataset.model === requested);
   if (selectedSection) {

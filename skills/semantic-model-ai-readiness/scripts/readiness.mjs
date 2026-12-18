@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assess } from './lib/assess.mjs';
-import { ApiClient, azureTokenProvider, collectWorkspaces, collectWorkspaceNames, discover, uuid } from './lib/collect.mjs';
+import { ApiClient, azureTokenProvider, collectWorkspaces, collectWorkspaceNames, collectConfiguredBy, discover, uuid } from './lib/collect.mjs';
 import { render, writeOutputs, makeRunId } from './lib/report.mjs';
 import { RUBRIC, REVIEW_CONTRACT_VERSION } from './lib/guidance.mjs';
 import { collectReportMetadata } from './lib/report-metadata.mjs';
@@ -32,7 +32,7 @@ Collection uses APIs only; no model, questions, or inventory input files are acc
 HTML/JSON files are generated outputs and assistant-managed review artifacts.
 Discovery never triggers deep scanning. scan only touches named workspaces/models.
 Public Azure cloud only. No model writes, row queries, or AI provider calls.
-Outputs include workspace names, selected measure DAX and returned AI instruction text; approve handling before scanning.
+Outputs include workspace names, configured-by identities when returned, selected measure DAX and returned AI instruction text; approve handling before scanning.
 Report collection additionally retains report names, descriptions, visual labels and field bindings.
 Exit: 0 complete capture; 2 partial/failed collection; 1 invalid input/fatal error.
 Exit 0 is NOT an AI-readiness pass.
@@ -76,10 +76,11 @@ export async function main(args = process.argv.slice(2), { client: providedClien
   const governance = values['include-governance'] ? await discover(client, values.workspace) : null;
   const collection = await collectWorkspaces(client, values.workspace, values.model, governance?.models);
   const workspaces = await collectWorkspaceNames(client, values.workspace);
+  const configuredBy = await collectConfiguredBy(client, collection.models);
   for (const workspace of workspaces.filter(w => w.nameError)) {
     console.warn(`Workspace name unavailable for ${workspace.id}: ${workspace.nameError} The workspace ID will be shown instead.`);
   }
-  const assessed = collection.models.map(m => m.captureStatus === 'FAILED' ? m : assess(m));
+  const assessed = collection.models.map(m => m.captureStatus === 'FAILED' ? m : assess({ ...m, configuredBy: configuredBy.get(m) }));
   if (values['report-workspace'].length) {
     const reportMetadata = await collectReportMetadata(client, values['report-workspace'], assessed);
     for (const model of assessed) model.reportMetadata = reportMetadata.get(model);
