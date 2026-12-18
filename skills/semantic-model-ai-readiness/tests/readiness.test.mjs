@@ -1315,6 +1315,28 @@ test('model maps show column types and effective visibility on cards and in tabl
   assert.ok(html.includes('Hidden means the column or its table is hidden; it does not restrict access.'));
 });
 
+test('model maps provide expandable on-card lists of every captured field', () => {
+  const m = { findings: [], reviewEvidence: [
+    { ref: 'T1', kind: 'table', name: 'Orders', metadata: {} },
+    { ref: 'T2', kind: 'table', name: 'Empty', metadata: {} },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      ref: `C${i}`, kind: 'column', name: `Orders[${i === 9 ? '<unsafe>' : `Column ${i}`}]`,
+      metadata: { dataType: 'string', isHidden: i === 9 },
+    })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ref: `M${i}`, kind: 'measure', name: `Orders[Measure ${i}]`, metadata: {},
+    })),
+  ] };
+  const html = renderModelMap(m, 2);
+  assert.match(html, /aria-label="Expand fields for Orders" aria-expanded="false" aria-controls="map-2-T1-fields"/);
+  assert.match(html, /id="map-2-T1-fields"[\s\S]*?aria-label="Captured fields for Orders"/);
+  assert.match(html, /<span>&lt;unsafe&gt;<\/span><small>Column · string · hidden<\/small>/);
+  assert.match(html, /<span>Measure 4<\/span><small>Measure<\/small>/);
+  assert.match(html, /aria-label="Collapse fields for Orders"/);
+  assert.doesNotMatch(html, /Expand fields for Empty|<unsafe>/);
+  assert.equal((html.match(/data-field-kind="measure"/g) ?? []).length, 3);
+});
+
 test('model maps use complete saved diagram positions returned with the model definition', () => {
   const definitionModel = { model: {
     tables: [

@@ -138,7 +138,9 @@ retain their original relative positions instead. Lines and cards are drawn by t
 not copied from Fabric, so the appearance can differ. Placement does not prove
 fact or dimension roles, and complex diagrams may still have crossing lines.
 Tables and links support
-keyboard selection, pan/zoom and existing-issue highlighting. Relationship
+keyboard selection, pan/zoom and existing-issue highlighting. **Expand fields**
+on a table card opens a scrollable list of all captured columns and measures;
+selecting the card still opens its details. Relationship
 settings are not proof of key uniqueness, data quality or tested query behavior.
 Relationship columns show their captured data type and visibility; select a
 table to see those details for its other columns. A hidden column or table is

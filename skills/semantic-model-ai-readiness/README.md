@@ -181,7 +181,7 @@ using captured `R` references before recommendations appear.
 | Semantic model definition and AI schema checks | Up to sixteen automated metadata checks, with evidence and suggested actions for detected issues. All results remain visible, issues first. |
 | AI readiness review | The assistant's findings across business context, semantic-model design, naming, descriptions, AI instructions, AI schema, Verified Answers and validation limits. |
 | Additional recommendations | General follow-ups and suggested checks, not problems already detected or tests already performed. |
-| Model structure and supporting details | An interactive relationship map and the metadata behind the review. Review badges and amber relationship lines identify directly linked checks or cited recommendations; unmarked items are not a pass. Selecting a table or relationship highlights its immediate connections; select it again or use Back to restore the full map. Use pan, zoom and Fit, or open the map in its own tab. |
+| Model structure and supporting details | An interactive relationship map and the metadata behind the review. Expand fields on a table card to scroll through all captured columns and measures. Review badges and amber relationship lines identify directly linked checks or cited recommendations; unmarked items are not a pass. Selecting a table or relationship highlights its immediate connections; select it again or use Back to restore the full map. Use pan, zoom and Fit, or open the map in its own tab. |
 
 The map uses captured relationship settings, not live query results. Solid/dashed
 links show active/inactive relationships; arrows show known filter directions;

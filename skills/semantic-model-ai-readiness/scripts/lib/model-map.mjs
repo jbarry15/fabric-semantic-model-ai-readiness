@@ -42,6 +42,7 @@ export function renderModelMap(model, index) {
   nodes.forEach(n => {
     n.hasReview = linked(n);
     const tableFields = fields(n);
+    n.allFields = tableFields;
     const tableColumns = tableFields.filter(field => field.kind === 'column');
     n.measures = tableFields.filter(field => field.kind === 'measure');
     n.disconnectedKind = !disconnected.includes(n) ? null
@@ -62,7 +63,8 @@ export function renderModelMap(model, index) {
       ...n.measures.slice(0, 3).map(field => ({ kind: 'measure', name: field.name.slice(n.name.length + 1, -1) })),
     ];
     n.moreFields = n.keys.length > 6 || n.measures.length > 3;
-    n.h = 88 + n.headerOffset + Math.max(1, n.rows.length) * 19 + (n.moreFields ? 16 : 0) + (n.hasReview ? 25 : 0);
+    n.h = 88 + n.headerOffset + Math.max(1, n.rows.length) * 19 + (n.moreFields ? 16 : 0)
+      + (n.hasReview ? 25 : 0) + (n.allFields.length ? 25 : 0);
   });
   const place = (items, columns, startX, startY) => {
     let y = startY;
@@ -318,7 +320,7 @@ export function renderModelMap(model, index) {
   const disconnectedY = endConnected + 35;
   if (!nativeLayout && disconnected.length) place(disconnected, disconnected.length, 45, disconnectedY);
   const width = Math.max(...nodes.map(n => n.x + 260)) + 110;
-  const height = Math.max(...nodes.map(n => n.y + n.h)) + 70;
+  const height = Math.max(350, Math.max(...nodes.map(n => n.y + n.h)) + 70);
   const prefix = `map-${index}`;
   const target = ref => `${prefix}-${ref}`;
   const selectable = (ref, label) => `tabindex="0" role="button" aria-label="${escape(label)}" aria-controls="${escape(target(ref))}" data-map-target="${escape(target(ref))}"`;
@@ -399,17 +401,26 @@ export function renderModelMap(model, index) {
       <rect class="map-card" width="260" height="${n.h}" rx="11"/><rect class="map-card-icon" x="12" y="14" width="24" height="24" rx="6"/><path class="map-icon-grid" d="M18 19h12v12H18z M18 23h12 M18 27h12 M22 23v8 M26 23v8" fill="none"/>
       <text class="map-table-name" x="44" y="27" clip-path="url(#${prefix}-title-clip)">${escape(short(n.name))}</text>${n.disconnectedKind ? `<text class="map-table-kind" x="44" y="46">${escape(n.disconnectedKind)}</text>` : ''}<text class="map-table-count" x="44" y="${46 + n.headerOffset}">${columnCount} column${columnCount === 1 ? '' : 's'} · ${measureCount} measure${measureCount === 1 ? '' : 's'}</text>
       <rect class="map-card-ref" x="216" y="14" width="32" height="22" rx="6"/><text class="map-ref-label" x="232" y="29" text-anchor="middle">${escape(n.ref)}</text><path class="map-card-divider" d="M12 ${61 + n.headerOffset}H248" fill="none"/>
-      ${n.rows.map((row, i) => `<g class="map-field" data-field-kind="${row.kind}" transform="translate(12 ${74 + n.headerOffset + i * 19})"><title>${escape(row.name)} (${row.kind === 'column' ? `relationship column; ${row.status}` : 'measure'})</title><path class="map-field-icon map-${row.kind}-icon" d="${row.kind === 'column' ? 'M1 1h9v10H1z M4 1v10 M7 1v10' : 'M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1'}" fill="none"/><text class="map-key-label" x="14" y="10" clip-path="url(#${prefix}-${row.kind === 'column' ? 'column' : 'row'}-clip)">${escape(short(row.name))}</text>${row.kind === 'column' ? `<text class="map-column-status" x="236" y="10" text-anchor="end" clip-path="url(#${prefix}-status-clip)">${escape(compactColumnStatus(row.status))}</text>` : ''}</g>`).join('') || `<text class="map-key-label map-key-empty" x="12" y="${84 + n.headerOffset}">No relationship columns or measures shown</text>`}${n.moreFields ? `<text class="map-key-empty" x="12" y="${n.h - 7 - (n.hasReview ? 25 : 0)}">More fields in table details</text>` : ''}${n.hasReview ? `<rect class="map-review-badge" x="12" y="${n.h - 25}" width="80" height="18" rx="5"/><g class="map-review-icon" transform="translate(19 ${n.h - 22})" aria-hidden="true"><path d="M6 1 11 3v3c0 3-2 5-5 6C3 11 1 9 1 6V3z"/><path d="M6 3.5v3.5 M6 9v.1"/></g><text class="map-review-label" x="36" y="${n.h - 12}">Review</text>` : ''}</g>`;
+      ${n.rows.map((row, i) => `<g class="map-field" data-field-kind="${row.kind}" transform="translate(12 ${74 + n.headerOffset + i * 19})"><title>${escape(row.name)} (${row.kind === 'column' ? `relationship column; ${row.status}` : 'measure'})</title><path class="map-field-icon map-${row.kind}-icon" d="${row.kind === 'column' ? 'M1 1h9v10H1z M4 1v10 M7 1v10' : 'M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1'}" fill="none"/><text class="map-key-label" x="14" y="10" clip-path="url(#${prefix}-${row.kind === 'column' ? 'column' : 'row'}-clip)">${escape(short(row.name))}</text>${row.kind === 'column' ? `<text class="map-column-status" x="236" y="10" text-anchor="end" clip-path="url(#${prefix}-status-clip)">${escape(compactColumnStatus(row.status))}</text>` : ''}</g>`).join('') || `<text class="map-key-label map-key-empty" x="12" y="${84 + n.headerOffset}">No relationship columns or measures shown</text>`}${n.moreFields ? `<text class="map-key-empty" x="12" y="${n.h - 7 - (n.hasReview ? 25 : 0) - (n.allFields.length ? 25 : 0)}">More fields in table details</text>` : ''}${n.hasReview ? `<rect class="map-review-badge" x="12" y="${n.h - 25}" width="80" height="18" rx="5"/><g class="map-review-icon" transform="translate(19 ${n.h - 22})" aria-hidden="true"><path d="M6 1 11 3v3c0 3-2 5-5 6C3 11 1 9 1 6V3z"/><path d="M6 3.5v3.5 M6 9v.1"/></g><text class="map-review-label" x="36" y="${n.h - 12}">Review</text>` : ''}</g>`;
+  }).join('');
+  const fieldControls = nodes.filter(n => n.allFields.length).map(n => {
+    const id = `${target(n.ref)}-fields`;
+    const y = Math.max(0, Math.min(n.y, height - 320));
+    const entries = n.allFields.map(field => `<li><span>${escape(field.name.slice(n.name.length + 1, -1))}</span><small>${field.kind === 'column' ? `Column · ${escape(columnStatus(field))}` : 'Measure'}</small></li>`).join('');
+    return `<g class="map-field-toggle" transform="translate(${n.x + 146} ${n.y + n.h - 25})" tabindex="0" role="button" aria-label="Expand fields for ${escape(n.name)}" aria-expanded="false" aria-controls="${escape(id)}" data-map-expand="${escape(id)}"><rect width="102" height="18" rx="5"/><text x="51" y="13" text-anchor="middle">Expand fields +</text></g>
+      <g class="map-field-overlay" id="${escape(id)}" transform="translate(${n.x} ${y})" data-overlay-x="${n.x}" data-overlay-y="${y}" aria-label="Fields for ${escape(n.name)}"><rect class="map-card" width="260" height="320" rx="11"/><text class="map-table-name" x="12" y="25">${escape(short(n.name))}</text><text class="map-table-count" x="12" y="45">Captured columns and measures</text>
+      <foreignObject x="10" y="54" width="240" height="230"><div xmlns="http://www.w3.org/1999/xhtml" class="map-fields-scroll" tabindex="0" role="region" aria-label="Captured fields for ${escape(n.name)}"><ul>${entries}</ul></div></foreignObject>
+      <g class="map-field-close" tabindex="0" role="button" aria-label="Collapse fields for ${escape(n.name)}" data-map-collapse="${escape(id)}"><rect x="12" y="291" width="236" height="20" rx="5"/><text x="130" y="305" text-anchor="middle">Collapse fields −</text></g></g>`;
   }).join('');
   const missing = edges.filter(r => !nodes.some(n => n.name === r.metadata.fromTable) || !nodes.some(n => n.name === r.metadata.toTable));
   const layoutNote = nativeLayout
     ? `Table positions use the saved model diagram${saved.name ? ` “${escape(saved.name)}”` : ''}, scaled to fit the cards.`
     : `${escape(saved?.status === 'captured' ? 'The saved diagram positions could not be displayed safely.' : saved?.detail || 'No saved diagram layout was available.')} Table positions were arranged automatically.`;
-  const overview = `<h4>Model shape</h4><p>${nodes.length} tables · ${edges.length} relationships</p><p>${layoutNote}</p><p>Cards show relationship columns and up to three measures. Column labels include the captured data type and visibility; ? means not returned. Hidden means the column or its table is hidden; it does not restrict access. Select a table for all captured fields, or a line for relationship details. Use Tab and Enter to select with the keyboard.</p><h4>Worth a look</h4><p>${edges.filter(r => r.metadata.isActive === false).length} inactive relationships · ${edges.filter(r => r.metadata.crossFilteringBehavior === 'bothDirections').length} two-way filter paths.</p><p>${disconnected.length} tables have no relationship links${disconnected.length ? `: ${disconnected.map(n => escape(n.name)).join(', ')}` : ''}. Disconnected tables and inactive relationships can be intentional. Calculation groups commonly have no relationships and are excluded from the disconnected-table check. A review badge on a calculation group can refer to another check or recommendation. A possible measures table has measures and no visible columns; confirm its purpose with the owner.</p>${missing.length ? `<p class="map-warning">${missing.length} relationships cannot be drawn because an endpoint table is missing from the captured information. See relationship details below.</p>` : ''}<p>The layout does not confirm fact or dimension roles. Purple tables are identified from relationship endpoints. These are structural observations, not additional review findings.</p>`;
+  const overview = `<h4>Model shape</h4><p>${nodes.length} tables · ${edges.length} relationships</p><p>${layoutNote}</p><p>Cards show relationship columns and up to three measures. Use Expand fields on a card to scroll through all captured columns and measures. Column labels include the captured data type and visibility; ? means not returned. Hidden means the column or its table is hidden; it does not restrict access. Select a table for field details, or a line for relationship details. Use Tab and Enter to select with the keyboard.</p><h4>Worth a look</h4><p>${edges.filter(r => r.metadata.isActive === false).length} inactive relationships · ${edges.filter(r => r.metadata.crossFilteringBehavior === 'bothDirections').length} two-way filter paths.</p><p>${disconnected.length} tables have no relationship links${disconnected.length ? `: ${disconnected.map(n => escape(n.name)).join(', ')}` : ''}. Disconnected tables and inactive relationships can be intentional. Calculation groups commonly have no relationships and are excluded from the disconnected-table check. A review badge on a calculation group can refer to another check or recommendation. A possible measures table has measures and no visible columns; confirm its purpose with the owner.</p>${missing.length ? `<p class="map-warning">${missing.length} relationships cannot be drawn because an endpoint table is missing from the captured information. See relationship details below.</p>` : ''}<p>The layout does not confirm fact or dimension roles. Purple tables are identified from relationship endpoints. These are structural observations, not additional review findings.</p>`;
   const detailPanels = nodes.map(n => `<section id="${escape(target(n.ref))}" class="map-selection" hidden><h4>${escape(n.name)}</h4><small>${escape(n.ref)}${n.disconnectedKind ? ` · ${escape(n.disconnectedKind)}` : ''}</small><p>${escape(n.metadata.description || 'No table description supplied.')}</p>${reviewDetails(n)}<h4>Columns and measures</h4>${fields(n).map(f => `<article><strong>${escape(f.name)}</strong><small>${escape(f.ref)} · ${escape(f.kind)}${f.kind === 'column' ? ` · ${escape(columnStatus(f))}` : ''}</small><p>${escape(f.metadata.description || 'No description supplied.')}</p>${f.metadata.expression ? `<code>${escape(f.metadata.expression)}</code>` : ''}</article>`).join('')}</section>`).join('') +
     edges.map(r => `<section id="${escape(target(r.ref))}" class="map-selection" hidden><h4>${escape(r.name)}</h4><small>${escape(r.ref)}</small><p>${escape(r.metadata.fromTable)}[${escape(r.metadata.fromColumn)}] (${escape(r.metadata.fromCardinality || 'not returned')})</p><p>${escape(r.metadata.toTable)}[${escape(r.metadata.toColumn)}] (${escape(r.metadata.toCardinality || 'not returned')})</p><p>${activity(r.metadata.isActive)} · ${escape(r.metadata.crossFilteringBehavior || 'Filter direction not returned')}</p>${reviewDetails(r)}<p>For one-direction relationships, filters travel from the To table toward the From table. For two-way relationships, arrows point both ways. Other or unavailable directions have no arrows.</p></section>`).join('');
   return `<div class="model-map">
-    <div class="map-shell"><div class="map-stage"><div class="map-tools" role="group" aria-label="Diagram controls"><button type="button" data-map-action="out" aria-label="Zoom out">−</button><button type="button" data-map-action="in" aria-label="Zoom in">+</button><button type="button" data-map-action="fit">Fit</button><button type="button" data-map-action="highlight" aria-pressed="false">Highlight review issues</button></div><svg class="map-svg" viewBox="0 0 ${width} ${height}" data-map-view="0 0 ${width} ${height}" role="group" aria-label="Model relationship diagram"><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#82b8bc"/></marker><clipPath id="${prefix}-title-clip"><rect x="44" y="8" width="164" height="25"/></clipPath><clipPath id="${prefix}-row-clip"><rect x="14" y="0" width="222" height="14"/></clipPath><clipPath id="${prefix}-column-clip"><rect x="14" y="0" width="108" height="14"/></clipPath><clipPath id="${prefix}-status-clip"><rect x="126" y="0" width="110" height="14"/></clipPath></defs>${lines}${cards}</svg><div class="map-legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-column-icon" d="M1 1h9v10H1z M4 1v10 M7 1v10" fill="none"/></svg> Relationship column</span><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-measure-icon" d="M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1" fill="none"/></svg> Measure</span><span>Solid: active · Dashed: inactive · Arrows: filter direction · 1 / *: cardinality · ?: not returned</span></div></div><aside class="map-sidebar" aria-label="Selected model details"><div class="map-overview">${overview}</div><div class="map-selection-container" aria-live="polite">${detailPanels}</div><button type="button" data-map-action="back" hidden>Back to model shape</button></aside></div>
+    <div class="map-shell"><div class="map-stage"><div class="map-tools" role="group" aria-label="Diagram controls"><button type="button" data-map-action="out" aria-label="Zoom out">−</button><button type="button" data-map-action="in" aria-label="Zoom in">+</button><button type="button" data-map-action="fit">Fit</button><button type="button" data-map-action="highlight" aria-pressed="false">Highlight review issues</button></div><svg class="map-svg" viewBox="0 0 ${width} ${height}" data-map-view="0 0 ${width} ${height}" role="group" aria-label="Model relationship diagram"><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#82b8bc"/></marker><clipPath id="${prefix}-title-clip"><rect x="44" y="8" width="164" height="25"/></clipPath><clipPath id="${prefix}-row-clip"><rect x="14" y="0" width="222" height="14"/></clipPath><clipPath id="${prefix}-column-clip"><rect x="14" y="0" width="108" height="14"/></clipPath><clipPath id="${prefix}-status-clip"><rect x="126" y="0" width="110" height="14"/></clipPath></defs>${lines}${cards}${fieldControls}</svg><div class="map-legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-column-icon" d="M1 1h9v10H1z M4 1v10 M7 1v10" fill="none"/></svg> Relationship column</span><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="map-field-icon map-measure-icon" d="M1 1h9v10H1z M3 3h5 M3 6h1 M7 6h1 M3 9h1 M7 9h1" fill="none"/></svg> Measure</span><span>Solid: active · Dashed: inactive · Arrows: filter direction · 1 / *: cardinality · ?: not returned</span></div></div><aside class="map-sidebar" aria-label="Selected model details"><div class="map-overview">${overview}</div><div class="map-selection-container" aria-live="polite">${detailPanels}</div><button type="button" data-map-action="back" hidden>Back to model shape</button></aside></div>
     <p class="section-note">Review badges and amber relationship lines indicate directly linked checks or cited recommendations, not new findings. An unmarked item is not a pass. Drag the background to pan; use the zoom buttons or Ctrl + scroll to zoom. This shows configured relationships, not verified key uniqueness, data quality, security or tested answers.</p>
     <details class="coverage map-relationships"><summary>Relationship details <span class="muted">${edges.length} relationships</span></summary><div class="scroll"><table><thead><tr><th>Relationship</th><th>From endpoint</th><th>To endpoint</th><th>Configured behavior</th><th>Evidence</th></tr></thead><tbody>${edges.map(r => `<tr><td>${escape(r.name)}</td><td>${escape(r.metadata.fromTable)}[${escape(r.metadata.fromColumn)}] (${cardinality(r.metadata.fromCardinality)})</td><td>${escape(r.metadata.toTable)}[${escape(r.metadata.toColumn)}] (${cardinality(r.metadata.toCardinality)})</td><td>${activity(r.metadata.isActive)} · ${escape(r.metadata.crossFilteringBehavior || 'Not returned')}</td><td>${escape(r.ref)}</td></tr>`).join('')}</tbody></table></div></details>
   </div>`;
@@ -437,6 +448,15 @@ export const modelMapStyles = `
 .map-svg .map-key-label{fill:#d0e3de}
 .map-svg .map-column-status{fill:#a5b4bc;font-size:10px}
 .map-svg .map-key-empty{fill:#93aaa9;font-size:11px}
+.map-field-toggle,.map-field-close{cursor:pointer}
+.map-field-toggle rect,.map-field-close rect{fill:#28524a;stroke:#8ad6be}
+.map-svg .map-field-toggle text,.map-svg .map-field-close text{fill:#e5ecef;font-size:11px;font-weight:600}
+.map-field-overlay{display:none}.map-field-overlay.is-open{display:inline}
+.map-field-overlay .map-card{fill:#182d30;stroke:#8ee9c9;stroke-width:2}
+.map-fields-scroll{box-sizing:border-box;width:100%;height:100%;overflow:auto;touch-action:pan-y;color:#e5ecef;background:#202e32;font:12px "Segoe UI",sans-serif}
+.map-fields-scroll ul{list-style:none;margin:0;padding:0}.map-fields-scroll li{padding:7px 8px;border-bottom:1px solid #405057;overflow-wrap:anywhere}
+.map-fields-scroll span,.map-fields-scroll small{display:block}.map-fields-scroll small{color:#a7c3bb;margin-top:3px}
+.map-field-toggle:focus-visible,.map-field-close:focus-visible,.map-fields-scroll:focus-visible{outline:2px solid #8ee9c9;outline-offset:2px}
 .map-review-badge{fill:#573e19;stroke:#edb75c;stroke-width:1}
 .map-review-icon{fill:none;stroke:#ffe0a6;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
 .map-svg .map-review-label{fill:#ffe0a6;font-size:12px;font-weight:700}
@@ -597,13 +617,62 @@ export function initializeModelMaps() {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); }
       });
     });
+    let expandedControl = null, fieldView = null;
+    const closeFields = restoreFocus => {
+      if (!expandedControl) return;
+      const overlay = document.getElementById(expandedControl.dataset.mapExpand);
+      overlay.classList.remove('is-open');
+      expandedControl.setAttribute('aria-expanded', 'false');
+      if (fieldView) { view = fieldView; fieldView = null; apply(); }
+      if (restoreFocus) expandedControl.focus({ preventScroll: true });
+      expandedControl = null;
+    };
+    const activateFieldControl = (item, action) => {
+      item.addEventListener('click', event => { event.stopPropagation(); action(); });
+      item.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          action();
+        }
+      });
+    };
+    svg.querySelectorAll('[data-map-expand]').forEach(control => {
+      activateFieldControl(control, () => {
+        if (expandedControl === control) { closeFields(true); return; }
+        closeFields(false);
+        const overlay = document.getElementById(control.dataset.mapExpand);
+        expandedControl = control;
+        fieldView = [...view];
+        const width = Math.min(view[2], 600), height = Math.min(view[3], 600);
+        view = [Number(overlay.dataset.overlayX) + 130 - width / 2,
+          Number(overlay.dataset.overlayY) + 160 - height / 2, width, height];
+        apply();
+        control.setAttribute('aria-expanded', 'true');
+        svg.append(overlay);
+        overlay.classList.add('is-open');
+        overlay.querySelector('.map-fields-scroll').focus({ preventScroll: true });
+      });
+    });
+    svg.querySelectorAll('[data-map-collapse]').forEach(control =>
+      activateFieldControl(control, () => closeFields(true)));
+    svg.querySelectorAll('.map-field-overlay').forEach(overlay => {
+      overlay.addEventListener('wheel', event => event.stopPropagation());
+      overlay.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFields(true);
+        }
+      });
+    });
     svg.addEventListener('wheel', event => {
       if (!event.ctrlKey) return;
       event.preventDefault();
       zoom(event.deltaY > 0 ? 1.12 : .89);
     }, { passive: false });
     svg.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest('[data-map-target]')) return;
+      if (event.button !== 0 || event.target.closest('[data-map-target], [data-map-expand], .map-field-overlay')) return;
       drag = { x: event.clientX, y: event.clientY, view: [...view] };
       svg.setPointerCapture(event.pointerId);
     });
